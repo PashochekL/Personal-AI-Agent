@@ -1,0 +1,13 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>бурмалда — расходы</title>
+<style>body{font:16px system-ui;max-width:1000px;margin:40px auto;padding:0 20px;background:#f6f7fa;color:#17233a}h1{font-size:28px}input,button{padding:10px;font:inherit}table{width:100%;border-collapse:collapse;background:white}td,th{padding:12px;border-bottom:1px solid #dde;text-align:left}#status{white-space:pre-wrap}small{display:block;margin:20px 0;line-height:1.6}progress{width:100%;height:24px}</style>
+<h1>бурмалда · расходы шлюза</h1>
+<p>Ключ backend <input id="key" type="password" autocomplete="off" aria-label="Ключ backend"> <button id="refresh">Обновить</button> <button id="clear">Очистить</button></p>
+<p id="status" role="status">Введи ключ своего backend. Он хранится только в памяти этой страницы.</p><progress id="budget" hidden></progress>
+<table><thead><tr><th>Модель</th><th>Вызовы</th><th>Вход</th><th>Выход</th><th>Оценка USD</th><th>Резерв USD</th><th>Неизвестно</th></tr></thead><tbody id="rows"></tbody></table>
+<small>Оценка по настроенным тарифам, не счёт провайдера. Резерв учитывает незавершённые вызовы, ошибки и ответы без usage; он не возвращается автоматически после перезапуска. Неизвестная стоимость не означает нулевую. Период бюджета — календарный месяц UTC. Данные только текущего владельца и проекта.</small>
+<script>
+const q=id=>document.getElementById(id);
+q('clear').onclick=()=>{q('key').value='';q('rows').replaceChildren();q('status').textContent='Ключ и данные очищены.';q('budget').hidden=true};
+q('refresh').onclick=async()=>{try{const r=await fetch('/spending',{headers:{Authorization:'Bearer '+q('key').value},cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);const s=await r.json();q('rows').replaceChildren();for(const m of s.models){const row=document.createElement('tr');for(const v of [m.model,m.calls,m.input_tokens,m.output_tokens,m.estimated_usd.toFixed(6),m.reserved_usd.toFixed(6),m.unknown_cost_calls]){const cell=document.createElement('td');cell.textContent=v;row.append(cell)}q('rows').append(row)}q('status').textContent=`${s.period_utc} UTC · оценка $${s.estimated_usd.toFixed(6)} · резерв $${s.reserved_usd.toFixed(6)} · бюджет ${s.budget_usd===null?'не задан':'$'+s.budget_usd} · вызовов с неизвестной стоимостью: ${s.unknown_cost_calls}`;q('budget').hidden=s.budget_usd===null;if(s.budget_usd!==null){q('budget').max=s.budget_usd||1;q('budget').value=s.estimated_usd+s.reserved_usd}}catch(e){q('status').textContent='Не удалось загрузить расходы: '+e.message}};
+</script></html>

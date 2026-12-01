@@ -52,7 +52,8 @@ Invoke-RestMethod "$base/tasks/$($task.task_id)/cancel" -Method Post -Headers $h
 ## HTTP
 
 JSON использует snake_case и строковые статусы shared. Все маршруты кроме
-`/health/live` требуют `Authorization: Bearer <ключ backend>`.
+`/health/live` и статической страницы `/dashboard` требуют `Authorization: Bearer <ключ backend>`.
+Страница дашборда не содержит аккаунтных данных; их запрос `/spending` авторизован.
 
 | Метод и путь | Результат |
 | --- | --- |
@@ -63,6 +64,10 @@ JSON использует snake_case и строковые статусы shared
 | `GET /sessions/{id}/tasks/latest` | Последняя задача сессии; 204, если задач нет |
 | `GET /sessions/{id}/usage` | Сохранённые input/output/total и missing_usage_responses |
 | `GET /console` | Модель по умолчанию, chat-модели, навыки проекта, признак GitHub MCP |
+| `GET /dashboard` | Статическая страница расходов, ключ вводится в памяти вкладки |
+| `GET /spending` | Оценка USD/резервы/usage текущего owner/project за месяц UTC |
+| `GET /calendar/events/{id}/deletion` | Предварительный просмотр удаления Google-события |
+| `POST /calendar/events/{id}/delete` | Удаление после confirmed=true и проверки etag; не инструмент модели |
 | `POST /tasks` | 202 `AgentTask`, тело `{ "session_id": "...", "user_message": "..." }` |
 | `GET /tasks/{id}` | 200 `AgentTask` со статусом и результатом |
 | `POST /tasks/{id}/cancel` | 202, актуальная задача после запроса отмены |
@@ -86,6 +91,10 @@ JSON использует snake_case и строковые статусы shared
 (при превышении — 429). Неправильный Content-Type — 415.
 
 ## Хранение и выполнение
+
+Календари и поиск товаров: [CALENDARS.md](CALENDARS.md), [SHOPPING.md](SHOPPING.md).
+Денежный журнал и бюджеты: [BUDGETS.md](BUDGETS.md). Все Responses и embeddings
+общего backend проходят через учёт и существующий LiteLLM Proxy.
 
 PostgreSQL — источник истины: `damir_api_sessions` хранит принадлежность сессий,
 `damir_api_tasks` — порядок приёма, статусы, ключи повторов, отмену и результаты.
@@ -174,6 +183,14 @@ StackExchange.Redis), `DAMIR_BACKEND_API_KEY`, `DAMIR_MEMORY_PROJECT`,
 `MEMORY_DATABASE_URL`. Для shell необходим Linux-контейнер песочницы с IPC.
 
 ## Проверка
+
+Плановые [напоминания](REMINDERS.md) хранятся в `damir_reminders` и
+`damir_reminder_deliveries`. Отдельный `ReminderWorker` внутри того же backend
+проверяет SQL без Redis и Agent Loop, использует companion-привязку и общий
+Telegram API. Напоминания из CLI доставляются независимо от канала диалога.
+Для отправки backend получает `TELEGRAM_BOT_TOKEN`; публичный HTTP для этого
+не требуется. Ограничения повторных попыток, DST и восстановления описаны
+в документации напоминаний.
 
 ```powershell
 pwsh -NoProfile -File tests/BackendTests/run-integration.ps1

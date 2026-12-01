@@ -124,10 +124,14 @@ parent-based sampling; решение уже известного родител
 
 Измеряются `damir.task.completed`, `damir.task.duration`, `damir.llm.tokens`,
 `damir.llm.duration`, `damir.tool.completed` и `damir.tool.duration`.
-Денежные бюджеты и их принудительное соблюдение ещё не реализованы.
+Денежные бюджеты, журнал стоимости Responses/compaction/embeddings и локальный
+дашборд `/dashboard` реализованы в общем backend: см. [BUDGETS.md](BUDGETS.md).
+Дополнительные spans `gateway.billing` и `gateway.embedding` содержат статус
+учёта и оценку `damir.cost.estimated_usd`, без текстов и тел ответов.
 Оценка стоимости в Langfuse зависит от его каталога моделей; это не фактический
-счёт провайдера. Отдельная трассировка эмбеддингов и прямая демонстрационная
-консоль `examples/SandboxConsole` пока не инструментированы этим этапом.
+счёт провайдера. Прямая старая демонстрационная консоль `examples/SandboxConsole`
+не инструментирована и отказывается запускаться с включённым денежным бюджетом;
+для защиты лабораторной используй общий backend и HTTP CLI.
 
 ## Проверки
 

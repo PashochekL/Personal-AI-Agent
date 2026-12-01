@@ -37,6 +37,7 @@ services:
     environment:
       DAMIR_BACKEND_URL: http://0.0.0.0:8080
       DAMIR_BACKEND_API_KEY: ${DAMIR_BACKEND_API_KEY:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       DAMIR_GITHUB_MCP: ${DAMIR_GITHUB_MCP:-0}
       DAMIR_BACKEND_WORKERS: ${DAMIR_BACKEND_WORKERS:-2}
       DAMIR_TASK_TIMEOUT_SECONDS: ${DAMIR_TASK_TIMEOUT_SECONDS:-300}
@@ -51,6 +52,11 @@ services:
       DEFAULT_MODEL: ${DEFAULT_MODEL:-gpt-6.1-sol}
       DAMIR_TIMEZONE: ${DAMIR_TIMEZONE:-UTC}
       DAMIR_CONTEXT_TOKENS: ${DAMIR_CONTEXT_TOKENS:-}
+      DAMIR_BUDGET_USD: ${DAMIR_BUDGET_USD:-}
+      DAMIR_MODEL_PRICES_JSON: ${DAMIR_MODEL_PRICES_JSON:-{}}
+      DAMIR_BUDGET_MAX_INPUT: ${DAMIR_BUDGET_MAX_INPUT:-131072}
+      DAMIR_BUDGET_MAX_OUTPUT: ${DAMIR_BUDGET_MAX_OUTPUT:-4096}
+      DAMIR_EXTERNAL_CALENDAR_URL: ${DAMIR_EXTERNAL_CALENDAR_URL:-}
       DAMIR_POSTGRES_PASSWORD: ${DAMIR_POSTGRES_PASSWORD:?Use ./damir to set a database password}
       DAMIR_MEMORY_ENABLED: ${DAMIR_MEMORY_ENABLED:-1}
       DAMIR_MEMORY_OWNER: ${DAMIR_MEMORY_OWNER:-local}
@@ -76,7 +82,7 @@ services:
     mem_limit: 768m
     cpus: 1.0
     stop_grace_period: 40s
-    networks: [agent_internal, backend_http, search_internal]
+    networks: [agent_internal, backend_http, search_internal, telegram_egress]
   otel-collector:
     profiles: [observability]
     image: otel/opentelemetry-collector:0.165.0@sha256:34b24b740c3c88d3467740e8642a397c13898ef76d7295c5425164c482ed1b73
@@ -287,6 +293,7 @@ services:
       DEFAULT_MODEL: ${DEFAULT_MODEL:-gpt-6.1-sol}
       DAMIR_TIMEZONE: ${DAMIR_TIMEZONE:-UTC}
       DAMIR_CONTEXT_TOKENS: ${DAMIR_CONTEXT_TOKENS:-}
+      DAMIR_BUDGET_USD: ${DAMIR_BUDGET_USD:-}
       DAMIR_SESSION_ID: ${DAMIR_SESSION_ID:-local}
       DAMIR_POSTGRES_PASSWORD: ${DAMIR_POSTGRES_PASSWORD:?Use ./damir to set a database password}
       DAMIR_GITHUB_MCP: ${DAMIR_GITHUB_MCP:-0}

@@ -61,7 +61,7 @@ internal static class CliCompositionChecks
         Console.WriteLine("PASS: CLI starts and recovers durable task receipts with unavailable model catalog");
     }
 
-    private static async Task<(int ExitCode, string Output)> RunCliAsync(Uri address, string key, string input)
+    internal static async Task<(int ExitCode, string Output)> RunCliAsync(Uri address, string key, string input)
     {
         var dll = Path.Combine(AppContext.BaseDirectory, "Cli.dll");
         var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };

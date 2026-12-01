@@ -72,6 +72,19 @@ try
     using var wrong = Client(app, new string('x', 32));
     Check((await wrong.GetAsync("/health/ready")).StatusCode == HttpStatusCode.Unauthorized, "wrong key rejected");
     Check((await client.GetAsync("/health/ready")).StatusCode == HttpStatusCode.OK, "database and Redis readiness");
+    Check((await unauthorized.GetAsync("/spending")).StatusCode == HttpStatusCode.Unauthorized, "spending requires authentication");
+    using (var dashboard = await unauthorized.GetAsync("/dashboard"))
+    {
+        var html = await dashboard.Content.ReadAsStringAsync();
+        Check(dashboard.IsSuccessStatusCode && html.Contains("fetch('/spending'") && !html.Contains(options.ApiKey) && !html.Contains(scope.OwnerId), "dashboard serves working UI without credentials or owner data");
+        Check(dashboard.Headers.Contains("Content-Security-Policy") && dashboard.Headers.CacheControl?.NoStore == true, "dashboard disables framing and caching");
+    }
+    var ledger = app.Services.GetRequiredService<GatewayBudget>();
+    var charge = await ledger.ReserveAsync("synthetic-model", false, default); await ledger.SettleAsync(charge, 100, 25, "completed", default);
+    using (var spending = System.Text.Json.JsonDocument.Parse(await client.GetStringAsync("/spending")))
+        Check(spending.RootElement.GetProperty("models")[0].GetProperty("input_tokens").GetInt64() == 100 && spending.RootElement.GetProperty("unknown_cost_calls").GetInt64() == 1, "HTTP dashboard reads persisted usage and unknown cost");
+    Check((await unauthorized.GetAsync("/calendar/events/test/deletion")).StatusCode == HttpStatusCode.Unauthorized, "calendar preview requires authentication");
+    Check((await client.PostAsJsonAsync("/calendar/events/test/delete", new { confirmed = false, etag = "\"test\"" })).StatusCode == HttpStatusCode.BadRequest, "calendar deletion requires explicit confirmation");
     var session = await Session(client);
     Check((await client.GetAsync("/sessions/" + session)).StatusCode == HttpStatusCode.OK, "create and retrieve session");
     Check((await client.PostAsJsonAsync("/tasks", new { session_id = "missing", user_message = "x" })).StatusCode == HttpStatusCode.NotFound, "unknown session rejected");
@@ -171,6 +184,7 @@ try
 
     await app.StopAsync(); await app.DisposeAsync(); app = null;
     count += await TelemetryChecks.RunAsync(options);
+    count += await ReminderCompositionChecks.RunAsync(options);
     Console.WriteLine($"Backend checks passed: {count}");
     return 0;
 }

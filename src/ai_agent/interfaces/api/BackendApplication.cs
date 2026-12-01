@@ -22,7 +22,8 @@ public static class BackendApplication
         MaxDepth = 16
     };
 
-    public static async Task<WebApplication> BuildAsync(BackendOptions options, IBackendAgentFactory? agentFactory = null, CancellationToken ct = default)
+    public static async Task<WebApplication> BuildAsync(BackendOptions options, IBackendAgentFactory? agentFactory = null, CancellationToken ct = default,
+        IReminderDelivery? reminderDelivery = null)
     {
         options.Validate();
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = [] });
@@ -39,6 +40,14 @@ public static class BackendApplication
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(options.Database));
         builder.Services.AddSingleton<PostgresTaskStore>();
         builder.Services.AddSingleton<PostgresContextStore>();
+        builder.Services.AddSingleton<CalendarServices>();
+        builder.Services.AddSingleton(provider => new GatewayBudget(provider.GetRequiredService<NpgsqlDataSource>(), options.Scope, BudgetSettings.FromEnvironment(), options.Clock));
+        builder.Services.AddSingleton(options.Clock);
+        if (reminderDelivery is null)
+            builder.Services.AddSingleton<IReminderDelivery>(_ => new TelegramReminderDelivery(Environment.GetEnvironmentVariable("TELEGRAM_BOT_TOKEN")));
+        else builder.Services.AddSingleton(reminderDelivery);
+        builder.Services.AddSingleton<PostgresReminderStore>();
+        builder.Services.AddHostedService<ReminderWorker>();
         builder.Services.AddSingleton<IConnectionMultiplexer>(_ =>
         {
             var settings = ConfigurationOptions.Parse(options.Redis);
@@ -54,6 +63,8 @@ public static class BackendApplication
         try
         {
             await app.Services.GetRequiredService<PostgresTaskStore>().InitializeAsync(ct);
+            await app.Services.GetRequiredService<GatewayBudget>().InitializeAsync(ct);
+            await app.Services.GetRequiredService<PostgresReminderStore>().InitializeAsync(ct);
             await app.Services.GetRequiredService<PostgresContextStore>().InitializeAsync(ct);
             if (app.Services.GetRequiredService<IBackendAgentFactory>() is CoreAgentFactory core) await core.InitializeAsync(ct);
         }
@@ -76,7 +87,7 @@ public static class BackendApplication
         });
         app.Use(async (context, next) =>
         {
-            if (context.Request.Path != "/health/live")
+            if (context.Request.Path != "/health/live" && context.Request.Path != "/dashboard")
             {
                 var header = context.Request.Headers.Authorization.ToString();
                 if (!header.StartsWith("Bearer ", StringComparison.Ordinal) || header.Length > 520 ||
@@ -85,6 +96,8 @@ public static class BackendApplication
             }
             try { await next(context); }
             catch (TaskAdmissionException e) { context.Response.StatusCode = e.StatusCode; await context.Response.WriteAsJsonAsync(new { error = e.Message }, context.RequestAborted); }
+            catch (AiAgent.Integrations.IntegrationException e) { context.Response.StatusCode = 400; await context.Response.WriteAsJsonAsync(new { error = e.Message }, context.RequestAborted); }
+            catch (HttpRequestException) { context.Response.StatusCode = 502; await context.Response.WriteAsJsonAsync(new { error = "External integration unavailable; check event list before retrying a change." }, context.RequestAborted); }
             catch (Exception e) when (e is JsonException or BadHttpRequestException)
             { context.Response.StatusCode = e is BadHttpRequestException bad ? bad.StatusCode : 400; await context.Response.WriteAsJsonAsync(new { error = "Invalid request body." }, context.RequestAborted); }
             catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { }
@@ -95,7 +108,25 @@ public static class BackendApplication
         });
         static IResult Model<T>(T model, int code = 200) where T : ExchangeModel => Results.Content(ContractJson.Serialize(model), "application/json", statusCode: code);
         app.MapGet("/health/live", () => Results.Ok(new { status = "live" }));
+        app.MapGet("/spending", async (GatewayBudget budget, HttpContext context, CancellationToken token) =>
+        { context.Response.Headers.CacheControl = "no-store"; return Results.Json(await budget.SnapshotAsync(token)); });
+        app.MapGet("/dashboard", (HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            context.Response.Headers["X-Frame-Options"] = "DENY";
+            context.Response.Headers["Referrer-Policy"] = "no-referrer";
+            context.Response.Headers.ContentSecurityPolicy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+            return Results.Content(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "spending.html")), "text/html");
+        });
         app.MapGet("/identity", (BackendOptions configured) => Results.Json(new { owner_id = configured.Scope.OwnerId, project_id = configured.Scope.ProjectId }));
+        app.MapGet("/calendar/events/{id}/deletion", async (string id, CalendarServices calendars, CancellationToken token) =>
+            Results.Json(await calendars.Google.PreviewDeleteAsync(id, token)));
+        app.MapPost("/calendar/events/{id}/delete", async (string id, HttpContext context, CalendarServices calendars, CancellationToken token) =>
+        {
+            var request = await JsonSerializer.DeserializeAsync<CalendarDeleteRequest>(context.Request.Body, Json, token);
+            if (request is not { Confirmed: true, Etag: not null }) throw new TaskAdmissionException(400, "Explicit confirmation and current etag required.");
+            return Results.Json(await calendars.Google.DeleteConfirmedAsync(id, request.Etag, token));
+        });
         app.MapGet("/health/ready", async (PostgresTaskStore store, RedisTaskQueue queue, AgentWorker worker, CancellationToken token) =>
         {
             await store.HasSessionAsync("health", token);
@@ -157,3 +188,5 @@ public static class BackendApplication
         return app;
     }
 }
+
+public sealed record CalendarDeleteRequest(bool Confirmed, string Etag);

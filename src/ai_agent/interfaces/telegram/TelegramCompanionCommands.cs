@@ -14,7 +14,7 @@ public sealed partial class TelegramCompanion
             "Расход токенов" => "tokens", "Состояние ответа" => "status", "История диалога" => "history", "Текущий проект" => "project",
             "Выбрать модель" => "models", "Выбрать навык" => "skills", "Без навыка" => "clear-skill",
             _ => command switch { "/commands" => "commands", "/compress" => "compress", "/context" => "context", "/tokens" => "tokens",
-                "/status" => "status", "/models" => "models", "/skill" => "skills", _ => "" }
+                "/status" => "status", "/models" => "models", "/skill" => "skills", "/costs" => "costs", _ => "" }
         };
         if (text.StartsWith("Модель: ", StringComparison.Ordinal)) action = "select-model";
         if (text.StartsWith("Навык: ", StringComparison.Ordinal)) action = "select-skill";
@@ -31,6 +31,9 @@ public sealed partial class TelegramCompanion
                 case "tokens":
                     var usage = await backend.UsageAsync(state.SessionId, ct);
                     await telegram.SendMenuAsync(user, $"Расход этого диалога: {(usage.MissingUsageResponses > 0 ? "не менее " : "")}{usage.Total} токенов.", ct); break;
+                case "costs":
+                    var spending = await backend.SpendingAsync(ct);
+                    await telegram.SendMenuAsync(user, $"бурмалда · расходы проекта за {spending.GetProperty("period_utc").GetString()} UTC\nОценка USD: {spending.GetProperty("estimated_usd")}\nРезерв USD: {spending.GetProperty("reserved_usd")}\nБюджет USD: {spending.GetProperty("budget_usd")}\nНеизвестных: {spending.GetProperty("unknown_cost_calls")}\nОценка по тарифам, не счёт провайдера.", ct); break;
                 case "status":
                     var task = state.PendingTask is { } id ? await backend.TaskAsync(id, ct) : await backend.LatestAsync(state.SessionId, ct);
                     if (task is not null && task.SessionId != state.SessionId) throw new BackendException("Ответ относится к другому диалогу.");

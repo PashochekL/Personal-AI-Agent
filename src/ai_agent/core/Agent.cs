@@ -253,6 +253,10 @@ public sealed class Agent : IAgent
     // Do not expose provider responses, user content or credentials in errors.
     private static string DescribeGatewayError(AgentError error)
     {
+        if (error.Message == "LLM budget exceeded") return "Денежный бюджет исчерпан или занят незавершёнными вызовами. Проверь /costs и дашборд расходов.";
+        if (error.Message == "LLM budget configuration missing") return "Для модели не задан тариф. Настрой бюджет по docs/BUDGETS.md.";
+        if (error.Message == "LLM budget input limit exceeded") return "Запрос превышает безопасный лимит входа денежного бюджета. Сократи контекст или проверь настройки бюджета.";
+        if (error.Message == "LLM budget store unavailable") return "Хранилище бюджета недоступно; платный вызов не выполнен.";
         if (error.Message == "Unsupported Responses output type" || error.Message == "Unsupported Responses message content")
             return "Шлюз вернул неподдерживаемый тип ответа модели.";
         if (error.Message == "LLM gateway request failed")

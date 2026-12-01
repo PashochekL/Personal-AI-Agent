@@ -6,6 +6,7 @@ using AiAgent.Shared;
 using AiAgent.Tools.FileSystem;
 using AiAgent.Tools.Shell;
 using AiAgent.Tools.Web;
+using AiAgent.Tools.Reminders;
 using Npgsql;
 
 namespace AiAgent.Api;
@@ -13,6 +14,7 @@ namespace AiAgent.Api;
 public sealed partial class CoreAgentFactory : IBackendAgentFactory, IAsyncDisposable
 {
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(120) };
+    private readonly HttpClient _gatewayHttp;
     private readonly PostgresContextStore _history;
     private readonly BackendOptions _options;
     private readonly Workspace _workspace;
@@ -28,20 +30,25 @@ public sealed partial class CoreAgentFactory : IBackendAgentFactory, IAsyncDispo
     private readonly string _key;
     private readonly ConsoleUsageStore _usage;
     private readonly PostgresTaskStore _tasks;
+    private readonly PostgresReminderStore _reminders;
+    private readonly CalendarServices _calendars;
     private McpTools? _github;
 
-    public CoreAgentFactory(PostgresContextStore history, BackendOptions options, NpgsqlDataSource database)
+    public CoreAgentFactory(PostgresContextStore history, BackendOptions options, NpgsqlDataSource database, PostgresReminderStore reminders, CalendarServices calendars, GatewayBudget budget)
     {
         _history = history; _options = options;
+        _reminders = reminders;
+        _calendars = calendars;
         _workspace = new Workspace(Environment.GetEnvironmentVariable("AGENT_WORKSPACE") ?? "/workspace");
         var key = Environment.GetEnvironmentVariable("LITELLM_API_KEY") ?? throw new ArgumentException("LITELLM_API_KEY required");
         var gateway = new Uri(Environment.GetEnvironmentVariable("LITELLM_BASE_URL") ?? "http://gateway:4000");
         _gateway = gateway; _key = key;
+        _gatewayHttp = new HttpClient(new BudgetedGatewayHandler(budget, gateway, new SocketsHttpHandler { AllowAutoRedirect = false })) { Timeout = TimeSpan.FromSeconds(120) };
         _defaultModel = Environment.GetEnvironmentVariable("DEFAULT_MODEL") ?? "gpt-6.1-sol";
-        _llm = new LiteLlmClient(_http, gateway, key, _defaultModel);
+        _llm = new LiteLlmClient(_gatewayHttp, gateway, key, _defaultModel);
         _usage = new ConsoleUsageStore(database);
         _tasks = new PostgresTaskStore(database, options);
-        _budget = Environment.GetEnvironmentVariable("DAMIR_CONTEXT_TOKENS") is { Length: > 0 } budget ? int.Parse(budget) : null;
+        _budget = Environment.GetEnvironmentVariable("DAMIR_CONTEXT_TOKENS") is { Length: > 0 } contextBudget ? int.Parse(contextBudget) : null;
         if (_budget is < 4096) throw new ArgumentException("Context budget must be at least 4096");
         _personality = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "damir-persona.txt"));
         _timeZone = TimeZoneInfo.FindSystemTimeZoneById(Environment.GetEnvironmentVariable("DAMIR_TIMEZONE") ?? "UTC");
@@ -54,7 +61,7 @@ public sealed partial class CoreAgentFactory : IBackendAgentFactory, IAsyncDispo
                 Password = Environment.GetEnvironmentVariable("DAMIR_POSTGRES_PASSWORD")
             }.ConnectionString;
             _memoryDatabase = NpgsqlDataSource.Create(connection);
-            _memory = new PostgresLongTermMemory(_memoryDatabase, new LiteLlmEmbeddingClient(_http, gateway, key,
+            _memory = new PostgresLongTermMemory(_memoryDatabase, new LiteLlmEmbeddingClient(_gatewayHttp, gateway, key,
                 _memoryOptions.EmbeddingDeployment, _memoryOptions.EmbeddingModel, _memoryOptions.Dimensions));
         }
     }
@@ -73,6 +80,7 @@ public sealed partial class CoreAgentFactory : IBackendAgentFactory, IAsyncDispo
     {
         if (_github is not null) await _github.DisposeAsync();
         _http.Dispose();
+        _gatewayHttp.Dispose();
         if (_memoryDatabase is not null) await _memoryDatabase.DisposeAsync();
     }
 
