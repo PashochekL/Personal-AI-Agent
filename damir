@@ -32,6 +32,28 @@ while [ -L "$script_path" ]; do
   case "$link_target" in /*) script_path=$link_target ;; *) script_path=$script_dir/$link_target ;; esac
 done
 project_dir=$(CDPATH= cd -- "$(dirname -- "$script_path")" && pwd -P)
+# Runtime credentials live below the installation directory. Never mount that
+# directory (or its parents/private state) as the agent's writable workspace.
+case "${1:-run}" in
+  run|backend|telegram-isolated|telegram-drain)
+    checked_workspace=$invocation_dir
+    case "${1:-run}" in
+      telegram-isolated|telegram-drain)
+        if [ "$invocation_dir" = "$project_dir" ]; then checked_workspace=$project_dir/workspace; fi ;;
+    esac
+    if [ -d "$checked_workspace" ]; then checked_workspace=$(CDPATH= cd -- "$checked_workspace" && pwd -P); fi
+    private_dir=$project_dir/.uv-cache
+    if [ -d "$private_dir" ]; then private_dir=$(CDPATH= cd -- "$private_dir" && pwd -P); fi
+    unsafe_workspace=0
+    if [ "$checked_workspace" = / ] || [ "$checked_workspace" = "${HOME:-}" ]; then unsafe_workspace=1; fi
+    case "$project_dir/" in "$checked_workspace/"*) unsafe_workspace=1 ;; esac
+    case "$private_dir/" in "$checked_workspace/"*) unsafe_workspace=1 ;; esac
+    case "$checked_workspace/" in "$private_dir/"*) unsafe_workspace=1 ;; esac
+    if [ "$unsafe_workspace" = 1 ]; then
+      printf '%s\n' 'Эта папка открывает служебные ключи Дамира. Перейди в отдельный workspace, например workspace/lab1-demo, и запусти ../../damir. Вход ./damir login выполняется из корня.' >&2
+      exit 1
+    fi ;;
+esac
 cd "$project_dir"
 if [ -z "${DAMIR_TIMEZONE:-}" ]; then
   local_zone=$(readlink /etc/localtime 2>/dev/null || true)
@@ -164,9 +186,12 @@ case "${1:-run}" in
     fi
     while :; do
       backend_name="damir-backend-${DAMIR_SANDBOX_VOLUME#damir-ipc-}"
+      # Compose --build may write progress to stdout along with the container ID.
+      # The unique name is also a stable Docker target for normal and trap cleanup.
+      backend_id="$backend_name"
       if [ "${1:-run}" = telegram-drain ]; then
-        backend_id=$(docker compose run -d --rm --no-deps --build --name "$backend_name" --service-ports backend)
-      else backend_id=$(docker compose run -d --rm --no-deps --build --name "$backend_name" backend); fi
+        docker compose run -d --rm --no-deps --build --name "$backend_name" --service-ports backend >&2
+      else docker compose run -d --rm --no-deps --build --name "$backend_name" backend >&2; fi
       DAMIR_CLI_BACKEND_URL="http://$backend_name:8080"
       export DAMIR_CLI_BACKEND_URL
       client=cli

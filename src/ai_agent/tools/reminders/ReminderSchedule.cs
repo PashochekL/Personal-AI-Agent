@@ -23,9 +23,19 @@ public sealed record ReminderSchedule(DateTime LocalTime, string TimeZone, strin
         var step = Repeat == "daily" ? 1 : 7;
         var days = Math.Max(0, (localNow.Date - LocalTime.Date).Days);
         var candidate = LocalTime.AddDays(days / step * step);
-        // Check the wall clock first: a DST gap already in the past is a missed occurrence,
-        // whereas a future gap/overlap needs an explicit user decision.
-        if (candidate <= localNow) candidate = candidate.AddDays(step);
+        // During fall-back the wall clock can pass a time before its second
+        // occurrence. Compare actual instants before discarding that occurrence.
+        if (candidate <= localNow)
+        {
+            if (zone.IsAmbiguousTime(candidate) &&
+                new DateTimeOffset(candidate, zone.GetAmbiguousTimeOffsets(candidate).Min()) > after)
+            {
+                var overlap = Resolve(candidate);
+                if (overlap > after) return overlap;
+            }
+            // A past DST gap or a fully elapsed overlap is a missed occurrence.
+            candidate = candidate.AddDays(step);
+        }
         var next = Resolve(candidate);
         return next > after ? next : Resolve(candidate.AddDays(step));
     }

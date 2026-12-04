@@ -14,7 +14,8 @@ CLI и Telegram используют один настроенный кален�
 3. Из той же рабочей папки, которую запускаешь через `damir`, выполни помощник:
 
    ```sh
-   dotnet run --project /absolute/path/Personal-AI-Agent/examples/GoogleCalendarConnect -- \
+   dotnet run --project /absolute/path/Personal-AI-Agent/examples/GoogleCalendarConnect \
+     -p:RunWorkingDirectory="$(pwd -P)" -- \
      "$HOME/.config/damir/google-client.json" \
      "$HOME/.config/damir/google-calendar.json" \
      'TEST_CALENDAR_ID'
@@ -22,6 +23,9 @@ CLI и Telegram используют один настроенный кален�
 
    Используй .NET 10; если SDK установлен локально, замени `dotnet` абсолютным
    путём `/absolute/path/Personal-AI-Agent/.dotnet/dotnet`.
+   `RunWorkingDirectory` сохраняет рабочую папку вызова: без него `dotnet run`
+   запускает помощник из каталога его проекта, и привязка OAuth не совпадёт
+   с workspace launcher.
    `DAMIR_MEMORY_OWNER` по умолчанию `local`; project по умолчанию вычисляется
    из текущей рабочей папки так же, как launcher. Если явно задаёшь project в
    launcher, задай тот же `DAMIR_MEMORY_PROJECT` при подключении OAuth.
@@ -74,7 +78,10 @@ docker compose --profile backend -f docker-compose.yml -f docker-compose.calenda
 в PostgreSQL сохраняется. Затем теми же `-f` запусти `run --rm cli`.
 
 Override запускает backend с **не root UID владельца файла**, чтобы не ослаблять
-права `0600`. Не задавай UID 0. На другой платформе проверь доступность mount
+права `0600`, и добавляет ему группу `65532` для доступа к IPC shell/GitHub MCP.
+Сокеты имеют права `0660`; пользователи вне этой группы не могут подключаться.
+Файл Google по-прежнему читается только владельцем и монтируется только в backend.
+Не задавай UID 0. На другой платформе проверь доступность mount
 выбранному непривилегированному пользователю. Для запуска backend без Docker
 достаточно `DAMIR_GOOGLE_AUTH_FILE` с абсолютным путём вне `AGENT_WORKSPACE`.
 
@@ -120,6 +127,11 @@ VTIMEZONE не заявлены: неизвестный TZID отклоняет�
 Никакие события внешнего календаря не изменяются.
 
 ## Проверки и демонстрация
+
+Совместимость IPC с UID владельца Google проверяется после сборки
+`personal-ai-agent-shell-sandbox`: `sh tests/ipc-permissions-smoke.sh`.
+В изолированных контейнерах без сети проверяются оба сокета: обычный UID
+и другой UID с группой `65532` получают ответ, посторонний UID — отказ.
 
 `dotnet run --project tests/IntegrationTests` проверяет Google через fake HTTP,
 а ICS — через локальные фикстуры и настоящий loopback HTTP. Это **не проверка

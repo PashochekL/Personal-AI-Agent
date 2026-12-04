@@ -28,6 +28,7 @@ foreach (var json in new[]
     """{"text":"synthetic","after_seconds":-1}""", """{"text":"synthetic","after_seconds":1.2}""", """{"text":"synthetic","after_seconds":"60"}""",
     """{"text":"synthetic","after_seconds":60,"chat_id":1}""", """{"text":"synthetic","after_seconds":60,"owner_id":"foreign"}""",
     """{"text":"synthetic","after_seconds":60,"repeat":"daily"}""", """{"text":"synthetic","after_seconds":60,"local_time":"2027-01-01T10:00"}""",
+    """{"text":"synthetic","after_seconds":120,"local_time":""}""",
     """{"text":"synthetic","local_time":"2026-01-01T00:00"}""", """{"text":"synthetic","local_time":"2027-01-01T10:00Z"}""",
     """{"text":"synthetic","after_seconds":60,"time_zone":"invalid/time-zone"}"""
 }) Check(!(await Call("create", json)).Success, "invalid create rejected without side effects");
@@ -50,6 +51,16 @@ Check(Schedule("2026-01-05T10:00", "UTC", "weekly").NextAfter(DateTimeOffset.Par
 Check(Schedule("2027-01-01T10:00", "UTC").NextAfter(clock.GetUtcNow()) is null, "one-time schedule has no next occurrence");
 Reject(() => Schedule("2027-03-13T02:30", "America/New_York", "daily").NextAfter(DateTimeOffset.Parse("2027-03-13T07:30Z")), "future gap pauses recurrence rather than silently changing time");
 Check(Schedule("2027-11-06T01:30", "America/New_York", "daily", "earlier").NextAfter(DateTimeOffset.Parse("2027-11-07T06:15Z")) == DateTimeOffset.Parse("2027-11-08T06:30Z"), "fall-back next occurrence is strictly in the future");
+foreach (var repeat in new[] { "daily", "weekly" })
+{
+    var laterSchedule = Schedule("2027-10-31T01:30", "America/New_York", repeat, "later");
+    Check(laterSchedule.NextAfter(DateTimeOffset.Parse("2027-11-07T05:45Z")) == DateTimeOffset.Parse("2027-11-07T06:30Z"), $"{repeat} retains the future second overlap occurrence even when its wall time has passed");
+    var nextDate = repeat == "daily" ? "2027-11-08T06:30Z" : "2027-11-14T06:30Z";
+    Check(laterSchedule.NextAfter(DateTimeOffset.Parse("2027-11-07T06:30Z")) == DateTimeOffset.Parse(nextDate), $"{repeat} does not repeat an overlap occurrence already delivered");
+}
+Check(Schedule("2027-03-13T02:30", "America/New_York", "daily").NextAfter(DateTimeOffset.Parse("2027-03-14T08:00Z")) == DateTimeOffset.Parse("2027-03-15T06:30Z"), "a missed spring gap does not pause future recurrence");
+Reject(() => Schedule("2027-11-06T01:30", "America/New_York", "daily").NextAfter(DateTimeOffset.Parse("2027-11-07T05:45Z")), "unresolved overlap asks while its second occurrence is still in the future");
+Check(Schedule("2027-11-06T01:30", "America/New_York", "daily").NextAfter(DateTimeOffset.Parse("2027-11-07T06:45Z")) == DateTimeOffset.Parse("2027-11-08T06:30Z"), "fully elapsed unresolved overlap does not pause future recurrence");
 var overlapClock = new ManualClock(DateTimeOffset.Parse("2027-11-07T05:59Z"));
 var relative = ReminderTools.Create(service, overlapClock, TimeZoneInfo.FindSystemTimeZoneById("America/New_York")).First(t => t.Name == "reminders.create");
 Check((await relative.ExecuteAsync(JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""{"text":"relative","after_seconds":120}""")!)).Success && service.Due == DateTimeOffset.Parse("2027-11-07T06:01Z"), "relative time remains exact across DST overlap");

@@ -53,7 +53,9 @@ Windows, PowerShell из папки репозитория:
 ```powershell
 $env:DAMIR_OBSERVABILITY_ENABLED = '1'
 $env:DAMIR_OTEL_ENDPOINT = 'http://otel-collector:4318'
-.\damir.cmd telegram
+New-Item -ItemType Directory -Force workspace/lab1-demo | Out-Null
+Set-Location workspace/lab1-demo
+..\..\damir.cmd telegram
 ```
 
 macOS, Terminal из папки репозитория:
@@ -61,7 +63,9 @@ macOS, Terminal из папки репозитория:
 ```sh
 export DAMIR_OBSERVABILITY_ENABLED=1
 export DAMIR_OTEL_ENDPOINT=http://otel-collector:4318
-./damir telegram
+mkdir -p workspace/lab1-demo
+cd workspace/lab1-demo
+../../damir telegram
 ```
 
 Вместо `telegram` можно использовать обычный запуск CLI или `backend`.

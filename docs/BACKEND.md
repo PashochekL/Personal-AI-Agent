@@ -13,8 +13,10 @@ StackExchange.Redis и Agent Worker. API и Worker запускаются в о�
 damir backend
 ```
 
-Из корня этого репозитория: `.\damir.cmd backend` на Windows или
-`./damir backend` на Linux/macOS. Рабочая папка — папка запуска; домашняя папка
+Из отдельного workspace, например `workspace/lab1-demo`:
+`..\..\damir.cmd backend` на Windows или `../../damir backend` на Linux/macOS.
+Корень установки и служебный каталог `.uv-cache` использовать нельзя:
+они содержат ключи. Рабочая папка — папка запуска; домашняя папка
 и корень диска отклоняются. HTTP доступен только на `127.0.0.1:8080`. Остановка —
 Ctrl+C. `DAMIR_BACKEND_PORT` меняет порт, `DEFAULT_MODEL` выбирает модель перед
 запуском. Launcher поднимает БД, Redis, Gateway, память и отдельную песочницу;

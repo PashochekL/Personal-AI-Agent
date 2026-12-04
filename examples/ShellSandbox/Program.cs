@@ -18,6 +18,9 @@ async Task ServeShellAsync()
 if (File.Exists(socketPath)) File.Delete(socketPath);
 using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
 listener.Bind(new UnixDomainSocketEndPoint(socketPath));
+// Google OAuth may run the backend under the credential file owner's UID.
+if (!OperatingSystem.IsWindows())
+    File.SetUnixFileMode(socketPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.GroupWrite);
 listener.Listen(1);
 while (true)
 {
