@@ -19,7 +19,7 @@ public sealed class PostgresReminderStore(NpgsqlDataSource database, BackendOpti
 {
     public const int MaxAttempts = 8;
     public static readonly TimeSpan ClaimDuration = TimeSpan.FromMinutes(1);
-    private const string Columns = "r.id,r.text,r.status,r.next_at,r.local_time,r.time_zone,r.repeat,r.ambiguous_time,r.last_result,r.last_delivered_at";
+    private const string Columns = "r.id,r.text,r.status,r.next_at,r.local_time,r.time_zone,r.repeat,r.ambiguous_time,r.last_result,r.last_delivered_at,r.interval_seconds";
     private const string ConnectMessage = "Для напоминаний подключи личный Telegram: запусти damir telegram (или /tg в консоли) и открой свежую ссылку. Затем можно вернуться через /console. Backend должен быть запущен с токеном этого бота.";
 
     private NpgsqlCommand Scoped(string sql, NpgsqlConnection? connection = null, NpgsqlTransaction? transaction = null)
@@ -31,12 +31,14 @@ public sealed class PostgresReminderStore(NpgsqlDataSource database, BackendOpti
     private static void Value(NpgsqlCommand command, object? value, NpgsqlDbType type) =>
         command.Parameters.Add(new NpgsqlParameter { Value = value ?? DBNull.Value, NpgsqlDbType = type });
     private static Reminder Read(NpgsqlDataReader r) => new(r.GetString(0), r.GetString(1), r.GetString(2),
-        r.IsDBNull(3) ? null : r.GetFieldValue<DateTimeOffset>(3), new(r.GetDateTime(4), r.GetString(5), r.GetString(6), r.GetString(7)),
+        r.IsDBNull(3) ? null : r.GetFieldValue<DateTimeOffset>(3), new(r.GetDateTime(4), r.GetString(5), r.GetString(6), r.GetString(7), r.IsDBNull(10) ? null : r.GetInt32(10)),
         r.IsDBNull(8) ? null : r.GetString(8), r.IsDBNull(9) ? null : r.GetFieldValue<DateTimeOffset>(9));
 
     public async Task InitializeAsync(CancellationToken ct = default)
     {
         await using var command = database.CreateCommand("""
+            BEGIN;
+            SELECT pg_advisory_xact_lock(741029318);
             CREATE TABLE IF NOT EXISTS damir_reminders (
                 id text PRIMARY KEY, owner_id text NOT NULL, project_id text NOT NULL, bot_id bigint NOT NULL,
                 text text NOT NULL CHECK(length(text) BETWEEN 1 AND 2000),
@@ -54,6 +56,19 @@ public sealed class PostgresReminderStore(NpgsqlDataSource database, BackendOpti
                 due_at timestamptz NOT NULL, status text NOT NULL CHECK(status IN ('sending','sent','retry','failed','cancelled')),
                 attempts integer NOT NULL DEFAULT 0, claim_token text NOT NULL, next_attempt_at timestamptz NOT NULL,
                 result text, delivered_at timestamptz, UNIQUE(reminder_id,revision,due_at));
+            DO $$ BEGIN
+                IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                    WHERE table_schema=current_schema() AND table_name='damir_reminders' AND column_name='interval_seconds') THEN
+                    ALTER TABLE damir_reminders ADD COLUMN interval_seconds integer;
+                    ALTER TABLE damir_reminders DROP CONSTRAINT damir_reminders_repeat_check;
+                    ALTER TABLE damir_reminders ADD CONSTRAINT damir_reminders_repeat_check
+                        CHECK(repeat IN ('none','daily','weekly','weekdays','interval'));
+                    ALTER TABLE damir_reminders ADD CONSTRAINT damir_reminders_interval_check
+                        CHECK((repeat='interval' AND interval_seconds IS NOT NULL AND interval_seconds BETWEEN 60 AND 31536000)
+                            OR (repeat<>'interval' AND interval_seconds IS NULL));
+                END IF;
+            END $$;
+            COMMIT;
             """);
         await command.ExecuteNonQueryAsync(ct);
     }
@@ -80,14 +95,15 @@ public sealed class PostgresReminderStore(NpgsqlDataSource database, BackendOpti
         await EnsureBindingAsync(ct);
         var id = Guid.NewGuid().ToString("N");
         await using var command = Scoped("""
-            INSERT INTO damir_reminders AS r(id,owner_id,project_id,bot_id,text,status,next_at,local_time,time_zone,repeat,ambiguous_time,next_attempt_at,created_at,updated_at)
-            VALUES($3,$1,$2,$4,$5,'active',$6,$7,$8,$9,$10,$6,$11,$11)
+            INSERT INTO damir_reminders AS r(id,owner_id,project_id,bot_id,text,status,next_at,local_time,time_zone,repeat,ambiguous_time,next_attempt_at,created_at,updated_at,interval_seconds)
+            VALUES($3,$1,$2,$4,$5,'active',$6,$7,$8,$9,$10,$6,$11,$11,$12)
             RETURNING
             """ + " " + Columns);
         command.Parameters.AddWithValue(id); command.Parameters.AddWithValue(delivery.BotId!.Value); command.Parameters.AddWithValue(text);
         command.Parameters.AddWithValue(due.ToUniversalTime()); command.Parameters.AddWithValue(schedule.LocalTime);
         command.Parameters.AddWithValue(schedule.TimeZone); command.Parameters.AddWithValue(schedule.Repeat); command.Parameters.AddWithValue(schedule.AmbiguousTime);
         command.Parameters.AddWithValue(clock.GetUtcNow());
+        Value(command, schedule.IntervalSeconds, NpgsqlDbType.Integer);
         await using var reader = await command.ExecuteReaderAsync(ct); await reader.ReadAsync(ct); return Read(reader);
     });
 
@@ -152,12 +168,35 @@ public sealed class PostgresReminderStore(NpgsqlDataSource database, BackendOpti
         await InvalidateAsync(id, connection, transaction, ct);
         await using var command = Scoped("""
             UPDATE damir_reminders AS r SET text=$4,local_time=$5,time_zone=$6,repeat=$7,ambiguous_time=$8,next_at=$9,
-                next_attempt_at=$9,status='active',revision=revision+1,last_result=NULL,updated_at=$10,bot_id=$11
+                next_attempt_at=$9,status='active',revision=revision+1,last_result=NULL,updated_at=$10,bot_id=$11,interval_seconds=$12
             WHERE owner_id=$1 AND project_id=$2 AND id=$3 RETURNING
             """ + " " + Columns, connection, transaction);
         command.Parameters.AddWithValue(id); command.Parameters.AddWithValue(text ?? current.Text); command.Parameters.AddWithValue(updatedSchedule.LocalTime);
         command.Parameters.AddWithValue(updatedSchedule.TimeZone); command.Parameters.AddWithValue(updatedSchedule.Repeat); command.Parameters.AddWithValue(updatedSchedule.AmbiguousTime);
         command.Parameters.AddWithValue(next!.Value); command.Parameters.AddWithValue(clock.GetUtcNow()); command.Parameters.AddWithValue(delivery.BotId!.Value);
+        Value(command, updatedSchedule.IntervalSeconds, NpgsqlDbType.Integer);
+        Reminder updated;
+        await using (var reader = await command.ExecuteReaderAsync(ct)) { await reader.ReadAsync(ct); updated = Read(reader); }
+        await transaction.CommitAsync(ct); return updated;
+    });
+
+    public Task<Reminder> SnoozeAsync(string id, int seconds, CancellationToken ct) => SafeAsync(async () =>
+    {
+        ReminderTools.ValidId(id);
+        if (seconds is < 1 or > 31536000) throw new ReminderException("Перенос: от 1 до 31536000 секунд.");
+        await EnsureBindingAsync(ct);
+        await using var connection = await database.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        var current = await LockAsync(id, connection, transaction, ct);
+        if (current.Status != "active" || current.NextAt is null) throw new ReminderException("Отложить можно только активное напоминание.");
+        var now = clock.GetUtcNow();
+        var due = (current.NextAt > now ? current.NextAt.Value : now).AddSeconds(seconds);
+        await InvalidateAsync(id, connection, transaction, ct);
+        await using var command = Scoped("""
+            UPDATE damir_reminders AS r SET next_at=$4,next_attempt_at=$4,revision=revision+1,last_result=NULL,updated_at=$5
+            WHERE owner_id=$1 AND project_id=$2 AND id=$3 RETURNING
+            """ + " " + Columns, connection, transaction);
+        command.Parameters.AddWithValue(id); command.Parameters.AddWithValue(due); command.Parameters.AddWithValue(now);
         Reminder updated;
         await using (var reader = await command.ExecuteReaderAsync(ct)) { await reader.ReadAsync(ct); updated = Read(reader); }
         await transaction.CommitAsync(ct); return updated;
@@ -227,7 +266,7 @@ public sealed class PostgresReminderStore(NpgsqlDataSource database, BackendOpti
         await using (var reader = await select.ExecuteReaderAsync(ct))
         {
             if (!await reader.ReadAsync(ct)) return false;
-            reminder = Read(reader); recipient = reader.GetInt64(10); attempts = reader.GetInt32(11); due = reader.GetFieldValue<DateTimeOffset>(12);
+            reminder = Read(reader); recipient = reader.GetInt64(11); attempts = reader.GetInt32(12); due = reader.GetFieldValue<DateTimeOffset>(13);
         }
         // Rechecking under the row lock fences cancelled, edited and reclaimed work.
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);

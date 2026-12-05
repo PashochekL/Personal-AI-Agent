@@ -18,7 +18,7 @@ var service = new CaptureService();
 var registry = new ToolRegistry(); registry.RegisterRange(ReminderTools.Create(service, clock, zone));
 Task<ToolResult> Call(string name, string json) => registry.ExecuteAsync(new ToolCall { Id = Guid.NewGuid().ToString("N"), Name = "reminders." + name,
     Arguments = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json)! });
-Check(registry.Definitions().Count == 4, "four ITool definitions register with JSON Schema");
+Check(registry.Definitions().Count == 5, "five ITool definitions register with JSON Schema");
 Check((await Call("create", """{"text":"synthetic","after_seconds":120}""")).Success && service.Due == DateTimeOffset.Parse("2026-12-31T21:01:30Z") && service.Schedule!.LocalTime == DateTime.Parse("2027-01-01T00:01:30"), "relative time crosses local date and year using controlled clock");
 Check((await Call("create", """{"text":"synthetic","local_time":"2027-01-01T15:00:00"}""")).Success && service.Due == DateTimeOffset.Parse("2027-01-01T12:00Z"), "absolute time defaults to configured zone");
 Check((await Call("create", """{"text":"synthetic","local_time":"2027-01-01T15:00:00","time_zone":"Asia/Kathmandu"}""")).Success && service.Due == DateTimeOffset.Parse("2027-01-01T09:15Z"), "non-hour timezone offsets");
@@ -65,6 +65,19 @@ var overlapClock = new ManualClock(DateTimeOffset.Parse("2027-11-07T05:59Z"));
 var relative = ReminderTools.Create(service, overlapClock, TimeZoneInfo.FindSystemTimeZoneById("America/New_York")).First(t => t.Name == "reminders.create");
 Check((await relative.ExecuteAsync(JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""{"text":"relative","after_seconds":120}""")!)).Success && service.Due == DateTimeOffset.Parse("2027-11-07T06:01Z"), "relative time remains exact across DST overlap");
 var database = Environment.GetEnvironmentVariable("DAMIR_REMINDER_TEST_DATABASE_URL") ?? Environment.GetEnvironmentVariable("DAMIR_BACKEND_TEST_DATABASE_URL");
+var weekdays = Schedule("2026-12-04T09:00", "Europe/Moscow", "weekdays");
+Check(weekdays.NextAfter(weekdays.First()) == DateTimeOffset.Parse("2026-12-07T09:00+03:00"), "weekdays skip Saturday and Sunday");
+Check(weekdays.NextAfter(DateTimeOffset.Parse("2027-01-02T10:00+03:00")) == DateTimeOffset.Parse("2027-01-04T09:00+03:00"), "weekdays coalesce long downtime over year boundary");
+Reject(() => Schedule("2026-12-05T09:00", "UTC", "weekdays").First(), "weekdays first occurrence cannot silently fall on weekend");
+var intervalSchedule = Schedule("2027-03-14T01:59", "America/New_York", "interval") with { IntervalSeconds = 300 };
+Check(intervalSchedule.NextAfter(intervalSchedule.First()) == intervalSchedule.First().AddMinutes(5), "interval is exact elapsed seconds through DST gap");
+Check(intervalSchedule.NextAfter(intervalSchedule.First().AddDays(40).AddSeconds(1)) == intervalSchedule.First().AddDays(40).AddMinutes(5), "interval coalesces missed occurrences without drifting anchor");
+Check((await Call("create", """{"text":"every five minutes","after_seconds":300,"repeat":"interval","interval_seconds":300}""")).Success && service.Schedule!.IntervalSeconds == 300, "interval tool accepts explicit start and repeat period");
+foreach (var invalid in new[] { """{"text":"x","after_seconds":60,"repeat":"interval"}""", """{"text":"x","after_seconds":60,"repeat":"interval","interval_seconds":59}""", """{"text":"x","after_seconds":60,"interval_seconds":300}""" })
+    Check(!(await Call("create", invalid)).Success, "inconsistent interval rejected before persistence");
+var anchor = service.Schedule;
+Check((await Call("snooze", """{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","after_seconds":600}""")).Success && service.Schedule == anchor, "snooze tool preserves schedule");
+Check(!(await Call("snooze", """{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","after_seconds":0}""")).Success, "zero snooze rejected");
 if (string.IsNullOrWhiteSpace(database)) Console.WriteLine("SKIP: PostgreSQL reminder integration; set DAMIR_REMINDER_TEST_DATABASE_URL or run tests/ReminderTests/run-integration.sh.");
 else count += await IntegrationChecks.RunAsync(database);
 Console.WriteLine($"Reminder checks passed: {count}");
@@ -77,4 +90,5 @@ sealed class CaptureService : IReminderService
     public Task<ReminderPage> ListAsync(bool includeInactive, string? afterId, CancellationToken ct) => Task.FromResult(new ReminderPage([Record], null));
     public Task<Reminder> UpdateAsync(string id, string? text, ReminderSchedule? schedule, DateTimeOffset? due, CancellationToken ct) { Text = text; Schedule = schedule; if (due is { } d) Due = d; return Task.FromResult(Record); }
     public Task<Reminder> CancelAsync(string id, CancellationToken ct) => Task.FromResult(Record with { Status = "cancelled" });
+    public Task<Reminder> SnoozeAsync(string id, int seconds, CancellationToken ct) { Due = Due.AddSeconds(seconds); return Task.FromResult(Record); }
 }

@@ -1,5 +1,9 @@
 # Лабораторная 1: реализация и проверка
 
+> Исторический отчёт прежнего запуска. Текущие InTime, российские площадки и
+> ночные проверки: [LAB1_OVERNIGHT_REPORT.md](LAB1_OVERNIGHT_REPORT.md).
+> Прежние результаты GOV.UK/Shopify не подтверждают текущие источники.
+
 Дата: **1 декабря 2026, Europe/Moscow**. Проект: Дамир / «бурмалда».
 Рабочая ветка: **feature/reminders**.
 
@@ -159,7 +163,7 @@ cd /absolute/path/Personal-AI-Agent
 mkdir -p workspace/lab1-demo/.agents/skills/product-search
 cp examples/skills/product-search/SKILL.md workspace/lab1-demo/.agents/skills/product-search/
 export DAMIR_TIMEZONE=Europe/Moscow
-export DAMIR_EXTERNAL_CALENDAR_URL=https://www.gov.uk/bank-holidays/england-and-wales.ics
+export DAMIR_EXTERNAL_CALENDAR_URL='https://intime.tsu.ru/schedule/group/aa30cf34-6279-11e9-8107-005056bc52bb/a439f41a-2c83-11ee-8151-005056bc52bb'
 cd workspace/lab1-demo
 ../../damir run
 ```
@@ -185,13 +189,14 @@ backend-порт; `/costs` доступен и в этом режиме.
    оставь backend/компьютер включёнными и дождись сообщения без нового ввода.
    Покажи список и отмену отдельного тестового напоминания.
 6. Google: список завтра → создать тестовое событие с датой/началом/концом →
-   перенести → `/calendar-delete ID` с отдельным подтверждением. Внешний ICS:
-   «Какие события в декабре?» / «Когда следующее событие?».
+   перенести → `/calendar-delete ID` с отдельным подтверждением. Внешний InTime:
+   «Пары группы 972301 завтра» / «Ближайшая пара и окна на неделе?».
 7. `/costs` и `/dashboard`: usage, неизвестные стоимости, резерв, лимит.
    Для безопасной демонстрации отказа поставь бюджет `0` и корректный ненулевой
    тариф, перезапусти backend: новый платный вызов не отправится.
-8. `/skill product-search`, запрос `mouse`/`wireless mouse`. Покажи магазины,
-   диапазоны цен, время проверки и ограничения валюты/вариантов/доставки.
+8. `/skill product-search`, запрос «Logitech M185» / «наушники до 5000 рублей».
+   Покажи Ozon/WB/Яндекс Маркет, подтверждённые цены и время проверки;
+   недоступные карточки и ссылки без цены обозначь как неподтверждённые.
 9. После подключения GitHub используй только чтение тестового репозитория.
    OTEL/Langfuse — по [OBSERVABILITY.md](OBSERVABILITY.md), с проверкой trace tree.
 

@@ -1,5 +1,9 @@
 # Лабораторная 1: повторная проверка на другом Mac
 
+> Исторический отчёт прежнего запуска. Текущие InTime, российские площадки и
+> ночные проверки: [LAB1_OVERNIGHT_REPORT.md](LAB1_OVERNIGHT_REPORT.md).
+> Прежние результаты GOV.UK/Shopify не подтверждают текущие источники.
+
 Дата: **1–5 декабря 2026, Europe/Moscow**. Этот документ описывает только
 текущий запуск. Результаты предыдущего Mac находятся в
 [LAB1_COMPLETION_REPORT.md](LAB1_COMPLETION_REPORT.md) и не считаются повторно
@@ -350,7 +354,7 @@ export DAMIR_CALENDAR_UID="$(id -u)" DAMIR_CALENDAR_GID="$(id -g)"
 cd workspace/lab1-demo
 export DAMIR_TIMEZONE=Europe/Moscow
 export DAMIR_MEMORY_ENABLED=0
-export DAMIR_EXTERNAL_CALENDAR_URL=https://www.gov.uk/bank-holidays/england-and-wales.ics
+export DAMIR_EXTERNAL_CALENDAR_URL='https://intime.tsu.ru/schedule/group/aa30cf34-6279-11e9-8107-005056bc52bb/a439f41a-2c83-11ee-8151-005056bc52bb'
 ../../damir telegram
 ```
 

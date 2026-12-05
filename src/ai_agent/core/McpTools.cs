@@ -52,7 +52,12 @@ public sealed class McpTools : IAsyncDisposable
         public async Task<ToolResult> ExecuteAsync(IReadOnlyDictionary<string, JsonElement> arguments, CancellationToken cancellationToken = default)
         {
             var result = await _tool.CallAsync(arguments.ToDictionary(p => p.Key, p => (object?)p.Value), cancellationToken: cancellationToken);
-            var parts = result.Content.Select(block => block is TextContentBlock text ? text.Text : "[Неподдерживаемый тип данных MCP]").ToList();
+            var parts = result.Content.Select(block => block switch
+            {
+                TextContentBlock text => text.Text,
+                EmbeddedResourceBlock { Resource: TextResourceContents text } => text.Text,
+                _ => "[Неподдерживаемый тип данных MCP]"
+            }).ToList();
             if (result.StructuredContent is { } structured) parts.Add(structured.GetRawText());
             var content = string.Join("\n", parts);
             if (result.IsError == true) return new ToolResult { Success = false, Content = "", Error = string.IsNullOrWhiteSpace(content) ? "Ошибка MCP-инструмента" : content };

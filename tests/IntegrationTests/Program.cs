@@ -130,7 +130,9 @@ try
     Directory.Delete(workspace);
 }
 finally { Directory.Delete(fileRoot); }
-await ShoppingChecks.Run(Check, args.Contains("--live-shopping"));
+await ShoppingChecks.Run(Check, args.Contains("--live-legacy-shopping"));
+await RussianShoppingChecks.Run(Check, args.Contains("--live-shopping"));
+await InTimeChecks.Run(Check, args.Contains("--live-tsu"));
 if (args.Contains("--live-web"))
 {
     using var liveWeb = IntegrationHttp.CreateClient();

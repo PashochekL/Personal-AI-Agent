@@ -14,12 +14,13 @@ public interface IReminderService
     Task<ReminderPage> ListAsync(bool includeInactive, string? afterId, CancellationToken ct);
     Task<Reminder> UpdateAsync(string id, string? text, ReminderSchedule? schedule, DateTimeOffset? due, CancellationToken ct);
     Task<Reminder> CancelAsync(string id, CancellationToken ct);
+    Task<Reminder> SnoozeAsync(string id, int seconds, CancellationToken ct);
 }
 
 public static class ReminderTools
 {
     public const string Instructions = """
-        Напоминания: используй reminders.create/list/update/cancel только по просьбе пользователя.
+        Напоминания: используй reminders.create/list/update/cancel/snooze только по просьбе пользователя.
         Не обещай создание или доставку до успешного результата инструмента. Уведомления идут в личный привязанный Telegram,
         даже когда разговор в консоли; компьютер и backend должны работать. Относительное «через N минут» передавай как after_seconds=N*60.
         Для «завтра» и дней недели используй текущую дату/часовой пояс из системного контекста, передавай полную local_time и repeat.
@@ -27,11 +28,15 @@ public static class ReminderTools
         Перед изменением/отменой найди точный id через reminders.list (при необходимости прочитай все страницы).
         При нескольких совпадениях уточни выбор. update с расписанием полностью заменяет его: сохрани прежний repeat, если пользователь не отменял повторение.
         При простое повторения объединяются в одно уведомление, затем продолжаются с ближайшего будущего времени.
+        Для «каждые пять минут» используй repeat=interval, interval_seconds=300, after_seconds=300; минимальный интервал 60 секунд.
+        Для «по будням» используй repeat=weekdays и local_time ближайшего будущего буднего дня (понедельник–пятница).
+        reminders.snooze(id,after_seconds) откладывает только ближайшее активное уведомление на указанное число секунд
+        от более позднего из текущего времени и next_at; исходный ритм повторения сохраняется. Для изменения всего расписания используй update.
         При ошибке инструмента объясни её, не утверждай, что действие выполнено. При неизвестном результате записи сначала проверь список.
         """;
 
     public static IEnumerable<ITool> Create(IReminderService service, TimeProvider clock, TimeZoneInfo zone) =>
-        new[] { "create", "list", "update", "cancel" }.Select(operation => new ReminderTool(operation, service, clock, zone));
+        new[] { "create", "list", "update", "cancel", "snooze" }.Select(operation => new ReminderTool(operation, service, clock, zone));
 
     private sealed class ReminderTool(string operation, IReminderService service, TimeProvider clock, TimeZoneInfo zone) : ITool
     {
@@ -39,9 +44,10 @@ public static class ReminderTools
         public string Name => "reminders." + operation;
         public string Description => operation switch
         {
-            "create" => "Create a persistent Telegram reminder. Exactly one of after_seconds or local_time. Calendar daily/weekly recurrence preserves local time. Ask about ambiguous dates/times. Requires linked Telegram. Success confirms storage, not delivery.",
+            "create" => "Create a persistent Telegram reminder. Exactly one of after_seconds or local_time. Daily/weekly/weekdays preserve local wall time. Interval requires interval_seconds >= 60 and repeats from the original start instant. Requires linked Telegram. Ask about ambiguous dates/times. Success confirms storage, not delivery.",
             "list" => "List this owner's reminders in this project, including failed/needs_attention. Use next_after_id for further pages; include_inactive also shows completed/cancelled.",
             "update" => "Change text and/or replace the complete schedule of a reminder by id. Obtain id from reminders.list. A supplied schedule defaults to non-repeating. Can resume a failed reminder with a new future schedule.",
+            "snooze" => "Postpone only the nearest active notification by after_seconds from max(now,next_at), preserving the original recurrence anchor. Obtain id from reminders.list. Completed/cancelled reminders cannot be snoozed.",
             _ => "Cancel a reminder by id from reminders.list. Prevents future delivery after cancellation commits; cannot recall an already started Telegram request."
         };
 
@@ -50,14 +56,16 @@ public static class ReminderTools
             get
             {
                 var properties = new Dictionary<string, object>();
-                if (operation is "update" or "cancel") properties["id"] = new { type = "string", pattern = "^[a-f0-9]{32}$" };
+                if (operation is "update" or "cancel" or "snooze") properties["id"] = new { type = "string", pattern = "^[a-f0-9]{32}$" };
+                if (operation == "snooze") properties["after_seconds"] = new { type = "integer", minimum = 1, maximum = 31536000 };
                 if (operation is "create" or "update")
                 {
                     properties["text"] = new { type = "string", minLength = 1, maxLength = 2000 };
                     properties["after_seconds"] = new { type = "integer", minimum = 1, maximum = 31536000 };
                     properties["local_time"] = new { type = "string", description = "Full local date/time yyyy-MM-ddTHH:mm:ss, without offset." };
                     properties["time_zone"] = new { type = "string", description = "Defaults to DAMIR_TIMEZONE; e.g. Europe/Moscow." };
-                    properties["repeat"] = new { type = "string", @enum = new[] { "none", "daily", "weekly" } };
+                    properties["repeat"] = new { type = "string", @enum = new[] { "none", "daily", "weekly", "weekdays", "interval" } };
+                    properties["interval_seconds"] = new { type = "integer", minimum = 60, maximum = 31536000, description = "Required only for repeat=interval. Fixed seconds, not wall-clock recurrence." };
                     properties["ambiguous_time"] = new { type = "string", @enum = new[] { "ask", "earlier", "later" }, description = "Default ask. Use earlier/later only after user chose which occurrence during DST overlap." };
                 }
                 if (operation == "list")
@@ -67,7 +75,7 @@ public static class ReminderTools
                 }
                 return JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(JsonSerializer.Serialize(new
                 {
-                    type = "object", properties, required = operation == "create" ? new[] { "text" } : operation == "list" ? [] : new[] { "id" }, additionalProperties = false
+                    type = "object", properties, required = operation == "create" ? new[] { "text" } : operation == "list" ? [] : operation == "snooze" ? new[] { "id", "after_seconds" } : new[] { "id" }, additionalProperties = false
                 }))!;
             }
         }
@@ -86,12 +94,18 @@ public static class ReminderTools
                     result = await service.ListAsync(arguments.TryGetValue("include_inactive", out var inactive) && inactive.GetBoolean(),
                         arguments.ContainsKey("after_id") ? Id("after_id") : null, cancellationToken);
                 else if (operation == "cancel") result = await service.CancelAsync(Id("id"), cancellationToken);
+                else if (operation == "snooze")
+                {
+                    if (!arguments.TryGetValue("after_seconds", out var delayValue) || !delayValue.TryGetInt32(out var delay) || delay is < 1 or > 31536000)
+                        throw new ReminderException("after_seconds: целое число 1–31536000.");
+                    result = await service.SnoozeAsync(Id("id"), delay, cancellationToken);
+                }
                 else
                 {
                     var text = String("text");
                     if (text is not null) ValidateText(text);
                     if (operation == "create" && text is null) throw new ReminderException("Нужен текст напоминания.");
-                    var hasSchedule = arguments.Keys.Any(k => k is "after_seconds" or "local_time" or "time_zone" or "repeat" or "ambiguous_time");
+                    var hasSchedule = arguments.Keys.Any(k => k is "after_seconds" or "local_time" or "time_zone" or "repeat" or "ambiguous_time" or "interval_seconds");
                     if (operation == "update" && text is null && !hasSchedule) throw new ReminderException("Укажи новый текст или расписание.");
                     ReminderSchedule? schedule = null;
                     DateTimeOffset? due = null;
@@ -100,22 +114,24 @@ public static class ReminderTools
                         var now = clock.GetUtcNow();
                         var tz = ReminderSchedule.Zone(String("time_zone") ?? zone.Id);
                         var repeat = String("repeat") ?? "none";
+                        int? interval = arguments.TryGetValue("interval_seconds", out var intervalValue) && intervalValue.TryGetInt32(out var intervalNumber)
+                            ? intervalNumber : arguments.ContainsKey("interval_seconds") ? throw new ReminderException("interval_seconds должен быть целым числом.") : null;
                         var ambiguity = String("ambiguous_time") ?? "ask";
                         var local = String("local_time");
                         if (arguments.TryGetValue("after_seconds", out var seconds))
                         {
-                            if (local is not null || repeat != "none" || !seconds.TryGetInt32(out var delay) || delay is < 1 or > 31536000)
-                                throw new ReminderException("after_seconds: целое число 1–31536000, только для одноразового напоминания и без local_time.");
+                            if (local is not null || repeat is not ("none" or "interval") || !seconds.TryGetInt32(out var delay) || delay is < 1 or > 31536000)
+                                throw new ReminderException("after_seconds: целое число 1–31536000, только для none/interval и без local_time.");
                             due = now.AddSeconds(delay);
                             var wall = TimeZoneInfo.ConvertTime(due.Value, tz).DateTime;
                             // Relative time already names an unambiguous instant, including a DST overlap.
                             if (tz.IsAmbiguousTime(wall)) ambiguity = TimeZoneInfo.ConvertTime(due.Value, tz).Offset == tz.GetAmbiguousTimeOffsets(wall).Max() ? "earlier" : "later";
-                            schedule = new(wall, tz.Id, repeat, ambiguity);
+                            schedule = new(wall, tz.Id, repeat, ambiguity, interval);
                         }
                         else
                         {
                             if (local is null) throw new ReminderException("Укажи after_seconds или полную local_time.");
-                            schedule = new(ReminderSchedule.ParseLocal(local), tz.Id, repeat, ambiguity);
+                            schedule = new(ReminderSchedule.ParseLocal(local), tz.Id, repeat, ambiguity, interval);
                             due = schedule.First();
                         }
                         _ = schedule.First();

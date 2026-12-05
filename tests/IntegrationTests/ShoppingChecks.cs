@@ -24,7 +24,7 @@ static class ShoppingChecks
         check(requests == 2, "source results cached, no repeated scraping");
         try { await provider.SearchAsync("keyboard", default); throw new Exception("rate limit bypassed"); }
         catch (IntegrationException) { check(true, "per-source request rate bounded"); }
-        if (!live) { Console.WriteLine("SKIP live stores: pass --live-shopping for public APIs"); return; }
+        if (!live) { Console.WriteLine("SKIP historical Shopify adapters: pass --live-legacy-shopping"); return; }
         using var publicHttp = PublicHttp.CreateClient();
         foreach (var (name, url) in new[] { ("Pimoroni", "https://shop.pimoroni.com/"), ("The Pi Hut", "https://thepihut.com/") })
         {

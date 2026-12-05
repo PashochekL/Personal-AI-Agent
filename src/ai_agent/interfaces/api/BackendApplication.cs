@@ -74,7 +74,13 @@ public static class BackendApplication
         app.Use(async (context, next) =>
         {
             // Use route templates, never paths, query strings, headers or bodies.
-            using var activity = AgentTelemetry.Source.StartActivity("http.request", ActivityKind.Server);
+            // ASP.NET creates an ambient activity even without instrumentation. Its unsampled
+            // flag must not suppress our root trace when the client supplied no traceparent.
+            // Use only the explicit remote parent, and restore the framework activity afterward.
+            var frameworkActivity = Activity.Current;
+            ActivityContext.TryParse(context.Request.Headers["traceparent"].ToString(), null, isRemote: true, out var remoteParent);
+            Activity.Current = null;
+            var activity = AgentTelemetry.Source.StartActivity("http.request", ActivityKind.Server, remoteParent);
             activity?.SetTag("http.route", (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "unmatched");
             activity?.SetTag("http.request.method", context.Request.Method is "GET" or "POST" ? context.Request.Method : "OTHER");
             try { await next(context); }
@@ -83,6 +89,8 @@ public static class BackendApplication
             {
                 activity?.SetTag("http.response.status_code", context.Response.StatusCode);
                 if (context.Response.StatusCode >= 500) activity?.SetStatus(ActivityStatusCode.Error);
+                activity?.Dispose();
+                Activity.Current = frameworkActivity;
             }
         });
         app.Use(async (context, next) =>

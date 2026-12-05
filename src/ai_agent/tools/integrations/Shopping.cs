@@ -5,7 +5,7 @@ using AiAgent.Shared;
 namespace AiAgent.Integrations;
 
 public sealed record ProductOffer(string Title, decimal? PriceFrom, decimal? PriceTo, string? Currency, string Store, string Url,
-    bool? SomeVariantAvailable, DateTimeOffset CheckedAt, string Verification);
+    bool? SomeVariantAvailable, DateTimeOffset CheckedAt, string Verification, string? Variant = null, string? PriceCondition = null);
 public sealed record ProductSourceResult(string Store, string Status, IReadOnlyList<ProductOffer> Offers);
 public interface IProductSource
 {
@@ -69,7 +69,7 @@ public sealed class ShoppingSearch(IReadOnlyList<IProductSource> sources)
 {
     public IEnumerable<ITool> Tools()
     {
-        yield return new IntegrationTool("shopping.search", "Compare products across independent public storefronts (default Pimoroni and The Pi Hut, electronics; English catalog queries). Send query, currency and optional maximum_price as a decimal string. Prices are observed variant ranges, availability may apply only to some variants. Different currencies are NEVER converted or compared. No purchase, no guarantee of delivery. Report source failures and uncertain price/availability explicitly.",
+        yield return new IntegrationTool("shopping.search", "Search public product cards on Ozon, Wildberries and Yandex Market via the existing web search service, then verify public card data. Use Russian queries, exact model/variant when known, currency RUB and optional maximum_price as a decimal string. Search links without verified prices are NOT a product comparison. Clearly report source failures, unknown values, variants, conditional bank-card/subscription prices and checked_at. Never equate different variants or convert currencies. No purchases or access-challenge bypass.",
             """{"type":"object","properties":{"query":{"type":"string","maxLength":200},"currency":{"type":"string","pattern":"^[A-Z]{3}$"},"maximum_price":{"type":"string"}},"required":["query","currency"],"additionalProperties":false}""",
             async (a, ct) =>
             {
@@ -85,7 +85,12 @@ public sealed class ShoppingSearch(IReadOnlyList<IProductSource> sources)
     {
         var results = await Task.WhenAll(sources.Select(async source =>
         {
-            try { return new ProductSourceResult(source.Name, "ok", await source.SearchAsync(query, ct)); }
+            try
+            {
+                var offers = await source.SearchAsync(query, ct);
+                var status = offers.Count == 0 ? "no_results" : offers.All(o => o.PriceFrom is null) ? "unverified_links_only" : offers.Any(o => o.PriceFrom is null) ? "partial" : "ok";
+                return new ProductSourceResult(source.Name, status, offers);
+            }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception e) when (e is IntegrationException or HttpRequestException or JsonException or IOException or KeyNotFoundException or InvalidOperationException or OperationCanceledException)
             { return new ProductSourceResult(source.Name, "unavailable_or_rate_limited", []); }
@@ -97,9 +102,9 @@ public sealed class ShoppingSearch(IReadOnlyList<IProductSource> sources)
             requested_currency = currency, maximum_price = maximum,
             offers = all.OrderBy(o => o.Currency, StringComparer.Ordinal).ThenBy(o => o.PriceFrom ?? decimal.MaxValue).Select(o => new
             {
-                offer = o, budget_status = o.Currency != currency ? "currency_mismatch_no_conversion" : o.PriceFrom is null ? "price_unknown" : maximum is null ? "no_limit" : o.PriceFrom <= maximum ? "some_variants_may_fit" : "above_budget"
+                offer = o, budget_status = o.PriceFrom is null ? "price_unknown" : o.Currency != currency ? "currency_mismatch_no_conversion" : maximum is not null && o.PriceFrom > maximum ? "above_budget" : o.PriceCondition is not null ? "conditional_price_verify" : maximum is null ? "no_limit" : "some_variants_may_fit"
             }),
-            warning = "Цены и наличие наблюдались в API на checked_at. Диапазон относится к вариантам товара; итоговая цена, доставка и наличие конкретного варианта требуют проверки ссылки. Не сравнивай разные валюты и разные комплектации как одинаковые товары."
+            warning = "Только public_card_structured_offer или storefront_api_variant_range подтверждают цену на checked_at. search_link_only — ссылка из поиска, цена и наличие НЕ подтверждены; это не полноценное сравнение. Условия карты/подписки указаны отдельно. Не сравнивай разные валюты, варианты и комплектации как одинаковый товар. Итоговая цена и доставка требуют проверки карточки."
         };
     }
 }

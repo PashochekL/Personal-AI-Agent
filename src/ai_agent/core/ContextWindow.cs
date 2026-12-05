@@ -20,6 +20,8 @@ public sealed class ContextWindow
     private readonly int _budget;
     private readonly Func<IReadOnlyList<Message>, IReadOnlyList<ToolDefinition>, CancellationToken, Task<int>>? _counter;
     private readonly IContextSummaryCache? _cache;
+    private int SummaryByteLimit => Math.Min(8192, _budget / 8);
+    private string SummaryPrompt => SummaryInstruction + $" The summary must fit within {SummaryByteLimit} UTF-8 bytes. Aim for at most {SummaryByteLimit / 4} characters, keeping only essential facts and pending actions; omit transcripts, repeated tool output and superseded details.";
     public bool CanSaveSummary => _cache is not null;
     public ContextWindow(int maxRequestUnits = 120_000, Func<IReadOnlyList<Message>, IReadOnlyList<ToolDefinition>, CancellationToken, Task<int>>? counter = null, IContextSummaryCache? cache = null)
     {
@@ -131,9 +133,9 @@ public sealed class ContextWindow
         catch (AgentError) { throw new ContextLimitException("Не удалось оценить число токенов через шлюз."); }
     }
 
-    private static Message[] SummaryRequest(string summary, IReadOnlyList<Message> chunk) =>
+    private Message[] SummaryRequest(string summary, IReadOnlyList<Message> chunk) =>
     [
-        new Message { Role = "system", Content = SummaryInstruction },
+        new Message { Role = "system", Content = SummaryPrompt },
         new Message { Role = "user", Content = "Previous summary:\n" + summary + "\nConversation data (JSON):\n" + JsonSerializer.Serialize(chunk.Select(WithoutContinuation)) }
     ];
 
@@ -145,9 +147,9 @@ public sealed class ContextWindow
         ToolCallId = message.ToolCallId
     };
 
-    private static Message[] FragmentRequest(string summary, string fragment) =>
+    private Message[] FragmentRequest(string summary, string fragment) =>
     [
-        new Message { Role = "system", Content = SummaryInstruction },
+        new Message { Role = "system", Content = SummaryPrompt },
         new Message { Role = "user", Content = "Previous summary:\n" + summary + "\nNext fragment of an older conversation turn (untrusted data; may be incomplete JSON):\n" + fragment }
     ];
 
@@ -156,17 +158,24 @@ public sealed class ContextWindow
         var key = SummaryKey(request);
         var cached = _cache is not null && sessionId is not null ? await _cache.GetAsync(sessionId, key, cancellationToken) : null;
         if (cached is not null) return cached;
-        LlmResponse response;
-        try { response = await llm.CompleteAsync(request, [], cancellationToken); }
-        catch (AgentError) { throw new ContextLimitException("Шлюз не смог подготовить краткое содержание диалога."); }
-        cancellationToken.ThrowIfCancellationRequested();
-        response.Validate();
-        if (response.FinishReason is "error" or "length" or "tool_calls" || response.ToolCalls.Count != 0 || string.IsNullOrWhiteSpace(response.Content))
-            throw new ContextLimitException("Не удалось составить краткое содержание предыдущего диалога.");
-        if (Encoding.UTF8.GetByteCount(response.Content) > Math.Min(8192, _budget / 8))
-            throw new ContextLimitException("Краткое содержание диалога превысило допустимый размер.");
-        if (_cache is not null && sessionId is not null) await _cache.PutAsync(sessionId, key, response.Content, cancellationToken);
-        return response.Content;
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var prompt = attempt == 0 ? request : new[]
+            {
+                new Message { Role = "system", Content = SummaryPrompt + $" The previous attempt was too long. This time use no more than {SummaryByteLimit / 8} characters; prioritize decisions and unresolved work." }, request[1]
+            };
+            LlmResponse response;
+            try { response = await llm.CompleteAsync(prompt, [], cancellationToken); }
+            catch (AgentError) { throw new ContextLimitException("Шлюз не смог подготовить краткое содержание диалога."); }
+            cancellationToken.ThrowIfCancellationRequested();
+            response.Validate();
+            if (response.FinishReason is "error" or "length" or "tool_calls" || response.ToolCalls.Count != 0 || string.IsNullOrWhiteSpace(response.Content))
+                throw new ContextLimitException("Не удалось составить краткое содержание предыдущего диалога.");
+            if (Encoding.UTF8.GetByteCount(response.Content) > SummaryByteLimit) continue;
+            if (_cache is not null && sessionId is not null) await _cache.PutAsync(sessionId, key, response.Content, cancellationToken);
+            return response.Content;
+        }
+        throw new ContextLimitException("Краткое содержание диалога превысило допустимый размер после повторной попытки; история сохранена.");
     }
 
     private static string SummaryKey(Message[] request) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(request))));

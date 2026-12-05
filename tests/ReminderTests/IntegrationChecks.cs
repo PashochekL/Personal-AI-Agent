@@ -11,7 +11,7 @@ static class IntegrationChecks
     public static async Task<int> RunAsync(string database)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2)); var ct = deadline.Token;
-        var count = 0;
+        var count = await MigrationChecks.RunAsync(database);
         void Check(bool value, string name) { if (!value) throw new Exception("FAIL: " + name); count++; Console.WriteLine("PASS: " + name); }
         async Task Reject(Func<Task> action, string name)
         {
@@ -167,6 +167,32 @@ static class IntegrationChecks
             stub.Release.SetResult(); await sending; await cancelling; stub.Entered = null; stub.Release = null;
             var sentCount = stub.Messages.Count; clock.Advance(TimeSpan.FromDays(2)); await Tick();
             Check(stub.Messages.Count == sentCount && (await Get(recurring.Id)).Status == "cancelled", "cancel after in-flight send prevents all future recurrences");
+
+            var intervalStart = clock.GetUtcNow().AddMinutes(1);
+            var intervalSchedule = new ReminderSchedule(intervalStart.DateTime, "UTC", "interval", IntervalSeconds: 300);
+            var interval = await store.CreateAsync("interval snooze", intervalSchedule, intervalStart, ct);
+            clock.Advance(TimeSpan.FromMinutes(1));
+            var staleSnoozeClaim = (await store.ClaimAsync(ct))!;
+            var snoozed = await store.SnoozeAsync(interval.Id, 120, ct);
+            Check(snoozed.NextAt == intervalStart.AddMinutes(2) && snoozed.Schedule == intervalSchedule, "snooze persists new next time without changing original interval anchor");
+            Check(!await store.DeliverAsync(staleSnoozeClaim, ct), "snooze fences claimed old notification before send");
+            await store.InitializeAsync(ct);
+            Check((await Get(interval.Id)).Schedule.IntervalSeconds == 300 && (await Get(interval.Id)).NextAt == snoozed.NextAt, "interval and snooze survive reinitialization");
+            clock.Advance(TimeSpan.FromMinutes(2)); await Tick();
+            Check((await Get(interval.Id)).NextAt == intervalStart.AddMinutes(5), "snooze delivery resumes original interval rhythm");
+            clock.Advance(TimeSpan.FromHours(2)); await Tick();
+            Check(stub.Messages.Count(m => m.Text.EndsWith(": interval snooze")) == 2 && (await Get(interval.Id)).NextAt == intervalStart.AddMinutes(125), "interval downtime produces one coalesced notification and future anchored occurrence");
+            await store.CancelAsync(interval.Id, ct);
+            await Reject(() => store.SnoozeAsync(interval.Id, 60, ct), "snooze cannot reactivate cancelled reminder");
+            await Reject(() => store.SnoozeAsync(edited.Id, 60, ct), "snooze cannot reactivate delivered one-time reminder");
+
+            var weekdayLocal = clock.GetUtcNow().AddDays(1).Date.AddHours(10);
+            while (weekdayLocal.DayOfWeek != DayOfWeek.Friday) weekdayLocal = weekdayLocal.AddDays(1);
+            var weekdaySchedule = new ReminderSchedule(weekdayLocal, "UTC", "weekdays");
+            var weekday = await store.CreateAsync("weekday", weekdaySchedule, weekdaySchedule.First(), ct);
+            clock.Advance(weekdaySchedule.First() - clock.GetUtcNow()); await Tick();
+            Check((await Get(weekday.Id)).NextAt == weekdaySchedule.First().AddDays(3), "persisted Friday weekday delivery resumes on Monday");
+            await store.CancelAsync(weekday.Id, ct);
 
             var futureGap = new ReminderSchedule(ReminderSchedule.ParseLocal("2027-03-13T02:30"), "America/New_York", "daily");
             var dst = await store.CreateAsync("DST attention", futureGap, futureGap.First(), ct);

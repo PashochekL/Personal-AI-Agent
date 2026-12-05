@@ -41,7 +41,7 @@ internal static class ReminderCompositionChecks
         {
             using var json = await JsonDocument.ParseAsync(context.Request.Body);
             var raw = json.RootElement.GetRawText();
-            definitionsSeen &= new[] { "create", "list", "update", "cancel" }.All(n => raw.Contains(Wire(n)));
+            definitionsSeen &= new[] { "create", "list", "update", "cancel", "snooze" }.All(n => raw.Contains(Wire(n)));
             clockSeen &= raw.Contains("2027-01-01") && raw.Contains("UTC");
             var number = Interlocked.Increment(ref calls);
             if (number % 2 == 1) return Results.Json(new { status = "completed", output = new[] { new { type = "function_call", call_id = "reminder-call-" + number, name = Wire(operation), arguments } } });
@@ -91,6 +91,8 @@ internal static class ReminderCompositionChecks
             await Run("Какие у меня есть напоминания?", "list", new { });
             await Run("Перенеси напоминание на три минуты вперёд и измени текст", "update", new { id = created.Id, after_seconds = 180, text = "новый текст" });
             Check((await store.ListAsync(false, null, ct)).Items.Single() is { Text: "новый текст" } updated && updated.NextAt == clock.GetUtcNow().AddMinutes(3), "update through Core changes actual persisted reminder");
+            await Run("Отложи ближайшее уведомление ещё на десять минут", "snooze", new { id = created.Id, after_seconds = 600 });
+            Check((await store.ListAsync(false, null, ct)).Items.Single().NextAt == clock.GetUtcNow().AddMinutes(13), "snooze through Core changes only nearest persisted time");
             await Run("Отмени напоминание", "cancel", new { id = created.Id });
             Check((await store.ListAsync(false, null, ct)).Items.Count == 0, "cancel through Core removes active schedule");
             await Run("Напомни через две минуты после перезапуска", "create", new { text = "после перезапуска", after_seconds = 120 });

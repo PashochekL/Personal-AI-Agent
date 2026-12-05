@@ -7,6 +7,7 @@ public sealed class CalendarServices : IDisposable
 {
     private readonly HttpClient _googleHttp = IntegrationHttp.CreateClient();
     private readonly HttpClient _externalHttp = PublicHttp.CreateClient();
+    private readonly HttpClient _searchHttp = IntegrationHttp.CreateClient();
     public GoogleCalendar Google { get; }
     public ExternalCalendar External { get; }
     public ShoppingSearch Shopping { get; }
@@ -30,11 +31,12 @@ public sealed class CalendarServices : IDisposable
         }
         Google = new GoogleCalendar(_googleHttp, auth, options.Scope, options.Clock);
         Shopping = new ShoppingSearch([
-            new ShopifyProductSource(_externalHttp, "Pimoroni", new Uri("https://shop.pimoroni.com/"), options.Clock),
-            new ShopifyProductSource(_externalHttp, "The Pi Hut", new Uri("https://thepihut.com/"), options.Clock)]);
+            new RussianMarketplaceSource(_searchHttp, _externalHttp, new("http://web-search:8080"), "Ozon", "ozon.ru", options.Clock),
+            new RussianMarketplaceSource(_searchHttp, _externalHttp, new("http://web-search:8080"), "Wildberries", "wildberries.ru", options.Clock),
+            new RussianMarketplaceSource(_searchHttp, _externalHttp, new("http://web-search:8080"), "Яндекс Маркет", "market.yandex.ru", options.Clock)]);
         var url = Environment.GetEnvironmentVariable("DAMIR_EXTERNAL_CALENDAR_URL");
         External = new ExternalCalendar(_externalHttp, string.IsNullOrWhiteSpace(url) ? null : new Uri(url),
             TimeZoneInfo.FindSystemTimeZoneById(Environment.GetEnvironmentVariable("DAMIR_TIMEZONE") ?? "UTC"));
     }
-    public void Dispose() { _googleHttp.Dispose(); _externalHttp.Dispose(); }
+    public void Dispose() { _googleHttp.Dispose(); _externalHttp.Dispose(); _searchHttp.Dispose(); }
 }
