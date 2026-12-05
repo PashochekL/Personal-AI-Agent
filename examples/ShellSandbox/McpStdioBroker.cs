@@ -15,6 +15,9 @@ internal static class McpStdioBroker
         if (File.Exists(SocketPath)) File.Delete(SocketPath);
         using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         listener.Bind(new UnixDomainSocketEndPoint(SocketPath));
+        // Keep IPC available to the backend's shared group, not unrelated users.
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(SocketPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.GroupWrite);
         listener.Listen(4);
         while (true)
         {

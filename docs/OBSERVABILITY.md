@@ -53,7 +53,9 @@ Windows, PowerShell из папки репозитория:
 ```powershell
 $env:DAMIR_OBSERVABILITY_ENABLED = '1'
 $env:DAMIR_OTEL_ENDPOINT = 'http://otel-collector:4318'
-.\damir.cmd telegram
+New-Item -ItemType Directory -Force workspace/lab1-demo | Out-Null
+Set-Location workspace/lab1-demo
+..\..\damir.cmd telegram
 ```
 
 macOS, Terminal из папки репозитория:
@@ -61,7 +63,9 @@ macOS, Terminal из папки репозитория:
 ```sh
 export DAMIR_OBSERVABILITY_ENABLED=1
 export DAMIR_OTEL_ENDPOINT=http://otel-collector:4318
-./damir telegram
+mkdir -p workspace/lab1-demo
+cd workspace/lab1-demo
+../../damir telegram
 ```
 
 Вместо `telegram` можно использовать обычный запуск CLI или `backend`.
@@ -124,10 +128,14 @@ parent-based sampling; решение уже известного родител
 
 Измеряются `damir.task.completed`, `damir.task.duration`, `damir.llm.tokens`,
 `damir.llm.duration`, `damir.tool.completed` и `damir.tool.duration`.
-Денежные бюджеты и их принудительное соблюдение ещё не реализованы.
+Денежные бюджеты, журнал стоимости Responses/compaction/embeddings и локальный
+дашборд `/dashboard` реализованы в общем backend: см. [BUDGETS.md](BUDGETS.md).
+Дополнительные spans `gateway.billing` и `gateway.embedding` содержат статус
+учёта и оценку `damir.cost.estimated_usd`, без текстов и тел ответов.
 Оценка стоимости в Langfuse зависит от его каталога моделей; это не фактический
-счёт провайдера. Отдельная трассировка эмбеддингов и прямая демонстрационная
-консоль `examples/SandboxConsole` пока не инструментированы этим этапом.
+счёт провайдера. Прямая старая демонстрационная консоль `examples/SandboxConsole`
+не инструментирована и отказывается запускаться с включённым денежным бюджетом;
+для защиты лабораторной используй общий backend и HTTP CLI.
 
 ## Проверки
 

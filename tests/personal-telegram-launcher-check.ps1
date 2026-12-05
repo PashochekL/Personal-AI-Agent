@@ -46,8 +46,10 @@ exit $LASTEXITCODE
     $env:DAMIR_PERSONAL_TEST_LOG = Join-Path $fixtureDir 'docker.log'
     $env:DAMIR_PERSONAL_TEST_MARKER = Join-Path $fixtureDir 'restart.txt'
     $env:DAMIR_SETTINGS_DIR = Join-Path $fixtureDir 'settings'
-    Push-Location -LiteralPath $fixtureDir
-    try { $output = (& $pwsh -NoProfile -File ./harness.ps1 -AllowTokenPrompt 2>&1 | Out-String) }
+    $workspace = Join-Path $fixtureDir 'workspace'
+    [IO.Directory]::CreateDirectory($workspace) | Out-Null
+    Push-Location -LiteralPath $workspace
+    try { $output = (& $pwsh -NoProfile -File (Join-Path $fixtureDir 'harness.ps1') -AllowTokenPrompt 2>&1 | Out-String) }
     finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { throw "Personal setup failed: $output" }
     $encrypted = [IO.File]::ReadAllText((Join-Path $env:DAMIR_SETTINGS_DIR 'telegram-token.dpapi'))
@@ -55,13 +57,13 @@ exit $LASTEXITCODE
     if ([IO.File]::ReadAllText($env:DAMIR_PERSONAL_TEST_MARKER).Trim() -ne '1') { throw 'Automatic handoff restart failed.' }
     if ([IO.File]::ReadAllText((Join-Path $fixtureDir 'prompts.log')).Trim() -ne 'token') { throw 'Expected exactly one secure token prompt.' }
     Write-Host 'PASS: first /tg securely saves a token, asks for no IDs and automatically reopens Telegram'
-    Push-Location -LiteralPath $fixtureDir
-    try { $output = (& $pwsh -NoProfile -File ./harness.ps1 2>&1 | Out-String) }
+    Push-Location -LiteralPath $workspace
+    try { $output = (& $pwsh -NoProfile -File (Join-Path $fixtureDir 'harness.ps1') 2>&1 | Out-String) }
     finally { Pop-Location }
     if ($LASTEXITCODE -ne 0 -or $output.Contains('synthetic_personal_token')) { throw 'Saved token was not reused without prompting.' }
     Write-Host 'PASS: ordinary console startup reuses the saved personal Telegram token'
-    Push-Location -LiteralPath $fixtureDir
-    try { $output = (& $pwsh -NoProfile -File ./harness.ps1 -TestCommand telegram 2>&1 | Out-String) }
+    Push-Location -LiteralPath $workspace
+    try { $output = (& $pwsh -NoProfile -File (Join-Path $fixtureDir 'harness.ps1') -TestCommand telegram 2>&1 | Out-String) }
     finally { Pop-Location }
     if ($LASTEXITCODE -ne 0 -or [IO.File]::ReadAllText($env:DAMIR_PERSONAL_TEST_MARKER).Trim() -ne '1') { throw 'damir telegram did not request the automatic personal link.' }
     if ([IO.File]::ReadAllText($env:DAMIR_PERSONAL_TEST_LOG).Contains('telegram-backend')) { throw 'Personal Telegram unexpectedly launched isolated account infrastructure.' }
@@ -71,15 +73,15 @@ exit $LASTEXITCODE
     foreach ($file in @('damir-launcher.ps1', 'harness.ps1', 'config/litellm.yaml')) {
         Copy-Item -LiteralPath (Join-Path $fixtureDir $file) -Destination (Join-Path $otherInstall $file)
     }
-    Push-Location -LiteralPath $otherInstall
-    try { $output = (& $pwsh -NoProfile -File ./harness.ps1 -TestCommand telegram 2>&1 | Out-String) }
+    Push-Location -LiteralPath $workspace
+    try { $output = (& $pwsh -NoProfile -File (Join-Path $otherInstall 'harness.ps1') -TestCommand telegram 2>&1 | Out-String) }
     finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { throw 'Another installation did not reuse the user settings.' }
     Write-Host 'PASS: another checkout reuses the system credential without prompting'
     [IO.File]::WriteAllText((Join-Path $fixtureDir '.uv-cache/telegram-token.dpapi'), $encrypted)
     [IO.File]::Delete((Join-Path $env:DAMIR_SETTINGS_DIR 'telegram-token.dpapi'))
-    Push-Location -LiteralPath $fixtureDir
-    try { $output = (& $pwsh -NoProfile -File ./harness.ps1 -TestCommand telegram 2>&1 | Out-String) }
+    Push-Location -LiteralPath $workspace
+    try { $output = (& $pwsh -NoProfile -File (Join-Path $fixtureDir 'harness.ps1') -TestCommand telegram 2>&1 | Out-String) }
     finally { Pop-Location }
     if ($LASTEXITCODE -ne 0 -or -not [IO.File]::Exists((Join-Path $env:DAMIR_SETTINGS_DIR 'telegram-token.dpapi'))) { throw 'Legacy local token was not migrated to the user settings.' }
     Write-Host 'PASS: legacy encrypted credential migrates to the system settings'

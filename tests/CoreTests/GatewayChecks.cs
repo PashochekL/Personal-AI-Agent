@@ -15,12 +15,13 @@ static class GatewayChecks
         var client = new LiteLlmClient(http, new Uri("http://gateway:4000"), "test-proxy-key", "damir");
         var models = await client.ListModelsAsync();
         Check(models.SequenceEqual(["first", "second"]) && handler.Authorized, "model list and authentication");
-        var tool = new ToolDefinition { Name = "filesystem.read_file", Description = "read", Parameters = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""{"type":"object"}""")! };
+        var tool = new ToolDefinition { Name = "filesystem.read_file", Description = "read", Parameters = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""{"type":"object","properties":{"path":{"type":"string"},"encoding":{"type":"string"}},"required":["path"],"additionalProperties":false}""")! };
         var messages = new List<Message> { new() { Role = "user", Content = "read" } };
         Check(await client.CountTokensAsync(messages, [tool]) == 17 && handler.CountMapped, "token estimate uses selected model and tool schema");
         Check(await client.GetInputLimitAsync() == 500000, "model input limit from gateway");
         var first = await client.CompleteAsync(messages, [tool]);
         Check(handler.Authorized && handler.IncludesEncryptedReasoning && first.ToolCalls.Single().Name == tool.Name && first.Continuation is not null, "Responses tool and continuation mapped");
+        Check(handler.OptionalToolSchemaPreserved && first.ToolCalls.Single().Arguments.Count == 1 && first.ToolCalls.Single().Arguments.ContainsKey("path"), "Responses preserves omitted optional arguments without strict schema normalization");
         Check(first.Usage?.InputTokens == 3 && first.Usage.OutputTokens == 2, "usage mapped");
         var savedAssistant = new Message { Role = "assistant", ToolCalls = first.ToolCalls, Continuation = first.Continuation };
         messages.Add(ContractJson.Deserialize<Message>(ContractJson.Serialize(savedAssistant)));
@@ -73,6 +74,7 @@ sealed class GatewayHandler : HttpMessageHandler
     public bool CountMapped { get; private set; }
     public bool IncludesEncryptedReasoning { get; private set; }
     public bool ModelSwitchMapped { get; private set; }
+    public bool OptionalToolSchemaPreserved { get; private set; }
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -91,7 +93,13 @@ sealed class GatewayHandler : HttpMessageHandler
         }
         if (request.RequestUri.AbsolutePath != "/v1/responses") throw new Exception("Wrong generation endpoint");
         IncludesEncryptedReasoning = root.GetProperty("include")[0].GetString() == "reasoning.encrypted_content" && !root.GetProperty("store").GetBoolean();
-        var wireName = root.GetProperty("tools")[0].GetProperty("name").GetString();
+        var wireTool = root.GetProperty("tools")[0];
+        var parameters = wireTool.GetProperty("parameters");
+        OptionalToolSchemaPreserved = wireTool.TryGetProperty("strict", out var strict) && strict.ValueKind == JsonValueKind.False
+            && parameters.GetProperty("required").EnumerateArray().Select(p => p.GetString()).SequenceEqual(["path"])
+            && parameters.GetProperty("properties").GetProperty("encoding").GetProperty("type").GetString() == "string"
+            && !parameters.GetProperty("additionalProperties").GetBoolean();
+        var wireName = wireTool.GetProperty("name").GetString();
         string body;
         if (_calls++ == 0)
             body = JsonSerializer.Serialize(new { status = "completed", output = new object[] { new { type = "reasoning", id = "rs-1", encrypted_content = "opaque-test-data", summary = Array.Empty<object>() }, new { type = "function_call", call_id = "call-1", name = wireName, arguments = "{\"path\":\"file.txt\"}" } }, usage = new { input_tokens = 3, output_tokens = 2, total_tokens = 5 } });

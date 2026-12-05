@@ -6,5 +6,9 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
-  <ItemGroup><ProjectReference Include="../http/Http.csproj" /></ItemGroup>
+  <ItemGroup>
+    <Compile Remove="TelegramApi.cs;transport/**/*.cs" />
+    <ProjectReference Include="../http/Http.csproj" />
+    <ProjectReference Include="transport/TelegramTransport.csproj" />
+  </ItemGroup>
 </Project>

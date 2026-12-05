@@ -23,7 +23,8 @@ static class TelemetryChecks
         void Check(bool value, string label) { if (!value) throw new Exception("FAIL: " + label); count++; Console.WriteLine("PASS: " + label); }
         var spans = new ConcurrentQueue<Activity>();
         using var listener = new ActivityListener { ShouldListenTo = source => source.Name is AgentTelemetry.SourceName or AgentTelemetry.CoreSourceName,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded, ActivityStopped = spans.Enqueue };
+            // Observe without overriding production sampling (AllDataAndRecorded hid unsampled HTTP roots).
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.PropagationData, ActivityStopped = spans.Enqueue };
         ActivitySource.AddActivityListener(listener);
         var receiveCount = 0;
         var builder = WebApplication.CreateBuilder(); builder.WebHost.UseUrls("http://127.0.0.1:0"); builder.Logging.ClearProviders();
@@ -53,6 +54,8 @@ static class TelemetryChecks
             var task = ContractJson.Deserialize<AgentTask>(await response.Content.ReadAsStringAsync());
             var traceParent = await store.TraceParentAsync(task.TaskId, default);
             Check(traceParent is { Length: 55 } && spans.Any(a => a.OperationName == "http.request" && a.Id == traceParent), "admission persists the request's trace context in PostgreSQL");
+            Check(ActivityContext.TryParse(traceParent, null, out var admittedContext) && (admittedContext.TraceFlags & ActivityTraceFlags.Recorded) != 0,
+                "request without remote parent is sampled by production tracer despite unsampled ASP.NET ambient activity");
             Check((await store.GetAsync(task.TaskId))?.Status == TaskStatus.PENDING, "telemetry does not bypass the durable queue or session lease");
             await using var db = NpgsqlDataSource.Create(options.Database);
             var foreign = new PostgresTaskStore(db, new BackendOptions { Database = options.Database, Redis = options.Redis, ApiKey = options.ApiKey,

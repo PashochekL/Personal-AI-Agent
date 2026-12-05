@@ -13,7 +13,9 @@ internal static class CoreDiagnostics
     private static readonly HashSet<string> Builtins = new(StringComparer.Ordinal)
     {
         "filesystem.read_file", "filesystem.write_file", "filesystem.edit_file", "filesystem.list_directory", "filesystem.send_to_telegram",
-        "shell.execute", "web.search", "memory.save", "memory.search", "memory.list", "memory.forget", "skills.list", "skills.load"
+        "shell.execute", "web.search", "memory.save", "memory.search", "memory.list", "memory.forget", "skills.list", "skills.load",
+        "calendar.list_events", "calendar.create_event", "calendar.update_event", "calendar.delete_event", "external_calendar.list_events", "shopping.search",
+        "reminders.create", "reminders.list", "reminders.cancel", "reminders.update", "reminders.snooze"
     };
 
     public sealed class ToolObservation : IDisposable

@@ -9,6 +9,7 @@ using System.Diagnostics;
 using AiAgent.Tools.FileSystem;
 using AiAgent.Tools.Shell;
 using AiAgent.Tools.Web;
+using AiAgent.Tools.Reminders;
 using Npgsql;
 using TaskStatus = AiAgent.Shared.TaskStatus;
 
@@ -76,18 +77,22 @@ public sealed partial class CoreAgentFactory
 
     private async Task<(Agent Agent, int Display)> BuildAgentAsync(string? sessionId, TaskSelection selection, CancellationToken ct)
     {
-        var client = new LiteLlmClient(_http, _gateway, _key, selection.Model ?? _defaultModel);
+        var client = new LiteLlmClient(_gatewayHttp, _gateway, _key, selection.Model ?? _defaultModel);
         var tools = new ToolRegistry();
         tools.RegisterRange([new ReadFileTool(_workspace), new WriteFileTool(_workspace), new EditFileTool(_workspace), new ListDirectoryTool(_workspace), new ShellTool(new UnixSandboxExecutor())]);
         tools.Register(new WebSearchTool(_http, new Uri("http://web-search:8080")));
+        tools.RegisterRange(ReminderTools.Create(_reminders, _options.Clock, _timeZone));
+        tools.RegisterRange(_calendars.Google.Tools());
+        tools.RegisterRange(_calendars.External.Tools());
+        tools.RegisterRange(_calendars.Shopping.Tools());
         if (sessionId is not null) tools.Register(new TelegramFileTool(Environment.GetEnvironmentVariable("AGENT_WORKSPACE") ?? "/workspace", sessionId, _tasks));
         _github?.Register(tools);
         var totals = new UsageTotals();
         var tracked = new UsageTrackingClient(new ObservedLlmClient(client, selection.Model ?? _defaultModel), totals, sessionId is null ? null : (usage, token) => _usage.AddAsync(sessionId, usage, token));
         var limit = await client.GetInputLimitAsync(ct);
         var (display, budget) = ModelContextPolicy.For(selection.Model ?? _defaultModel, limit, _budget);
-        var agent = new Agent(tracked, _history, tools, workspace: _workspace, systemPrompt: _personality,
-            systemContext: () => "Current time: " + TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, _timeZone).ToString("O") + " (" + _timeZone.Id + ")",
+        var agent = new Agent(tracked, _history, tools, workspace: _workspace, systemPrompt: _personality + "\n" + ReminderTools.Instructions + "\n" + AiAgent.Integrations.GoogleCalendar.Instructions,
+            systemContext: new CurrentTimeContext(_options.Clock, _timeZone).GetContext,
             contextWindow: new ContextWindow(budget, client.CountTokensAsync, new SummaryCache(_history)),
             memory: _memory, memoryScope: _memory is null ? null : _options.Scope);
         return (agent, display);

@@ -41,6 +41,8 @@ try {
     $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
     & dotnet run --disable-build-servers --project tests/BackendTests/BackendTests.csproj
     if ($LASTEXITCODE -ne 0) { throw 'Backend integration checks failed.' }
+    & dotnet run --disable-build-servers --project tests/ReminderTests/ReminderTests.csproj
+    if ($LASTEXITCODE -ne 0) { throw 'Reminder integration checks failed.' }
 } finally {
     foreach ($container in $containers) { & docker stop --timeout 10 $container *> $null }
     foreach ($name in $changed) { [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process') }

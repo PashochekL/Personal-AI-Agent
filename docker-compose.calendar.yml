@@ -1,0 +1,16 @@
+# Optional: authenticated Google Calendar for this backend only.
+# No token files are mounted into shell-sandbox or the model-readable workspace.
+services:
+  backend:
+    user: "${DAMIR_CALENDAR_UID:?Set non-root owner UID}:${DAMIR_CALENDAR_GID:?Set owner GID}"
+    # Shell/MCP sockets are 0660 and owned by the isolated runtime group.
+    group_add: ["65532"]
+    environment:
+      DAMIR_GOOGLE_AUTH_FILE: /run/private/google-calendar.json
+    volumes:
+      - type: bind
+        source: ${DAMIR_GOOGLE_AUTH_FILE:?Set absolute path outside the repository}
+        target: /run/private/google-calendar.json
+        read_only: true
+        bind:
+          create_host_path: false

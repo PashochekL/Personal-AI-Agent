@@ -63,6 +63,36 @@ exit 0
     $env:PATH = $fakeBin + [IO.Path]::PathSeparator + $oldPath
     $env:DAMIR_TEST_FAIL = ''
     $launcher = Join-Path $fixtureDir 'damir-launcher.ps1'
+    $privateDir = Join-Path $fixtureDir '.uv-cache/child'
+    [IO.Directory]::CreateDirectory($privateDir) | Out-Null
+    foreach ($directory in @($fixtureDir, (Split-Path -Parent $fixtureDir), (Split-Path -Parent $privateDir), $privateDir)) {
+        foreach ($command in @('run', 'backend', 'telegram')) {
+            [IO.File]::WriteAllText($env:DAMIR_TEST_LOG, '')
+            Push-Location -LiteralPath $directory
+            try { $rejected = (& $pwsh -NoLogo -NoProfile -File $launcher $command 2>&1 | Out-String) }
+            finally { Pop-Location }
+            if ($LASTEXITCODE -eq 0 -or [IO.File]::ReadAllText($env:DAMIR_TEST_LOG).Length -ne 0 -or -not $rejected.Contains('workspace')) {
+                throw 'Runtime credentials were not isolated before Docker startup.'
+            }
+        }
+    }
+    Write-Host 'PASS: installation, ancestor and private-state workspaces rejected before Docker'
+    if (-not $IsWindows) {
+        # Native Windows link creation can require elevation; exercise resolution in Linux CI.
+        $alias = Join-Path $fixtureDir 'install-link'
+        $null = [IO.Directory]::CreateSymbolicLink($alias, $fixtureDir)
+        $linkedState = Join-Path $fixtureDir 'private-state'
+        [IO.Directory]::Move((Join-Path $fixtureDir '.uv-cache'), $linkedState)
+        $null = [IO.Directory]::CreateSymbolicLink((Join-Path $fixtureDir '.uv-cache'), $linkedState)
+        foreach ($directory in @($alias, $linkedState, (Join-Path $linkedState 'child'))) {
+            [IO.File]::WriteAllText($env:DAMIR_TEST_LOG, '')
+            Push-Location -LiteralPath $directory
+            try { $null = & $pwsh -NoLogo -NoProfile -File (Join-Path $alias 'damir-launcher.ps1') run 2>&1 }
+            finally { Pop-Location }
+            if ($LASTEXITCODE -eq 0 -or [IO.File]::ReadAllText($env:DAMIR_TEST_LOG).Length -ne 0) { throw 'Linked private workspace was accepted.' }
+        }
+        Write-Host 'PASS: physical installation and private-state links cannot bypass workspace checks'
+    }
     $output = (& $pwsh -NoLogo -NoProfile -File $launcher run 2>&1 | Out-String)
     if ($LASTEXITCODE -ne 0) { throw "Команда run завершилась ошибкой: $output" }
     $calls = [IO.File]::ReadAllLines($env:DAMIR_TEST_LOG)

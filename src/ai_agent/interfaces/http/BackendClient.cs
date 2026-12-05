@@ -78,6 +78,11 @@ public sealed class BackendClient
 
     private static T Read<T>(string json) => JsonSerializer.Deserialize<T>(json, Json) ?? throw new BackendException("Некорректный ответ backend.");
     public async Task ReadyAsync(CancellationToken ct) => _ = await SendAsync(HttpMethod.Get, "/health/ready", null, null, ct);
+    public async Task<JsonElement> SpendingAsync(CancellationToken ct) => Read<JsonElement>(await SendAsync(HttpMethod.Get, "/spending", null, null, ct));
+    public async Task<JsonElement> PreviewCalendarDeleteAsync(string id, CancellationToken ct) =>
+        Read<JsonElement>(await SendAsync(HttpMethod.Get, "/calendar/events/" + Uri.EscapeDataString(id) + "/deletion", null, null, ct));
+    public async Task DeleteCalendarAsync(string id, string etag, CancellationToken ct) =>
+        _ = await SendAsync(HttpMethod.Post, "/calendar/events/" + Uri.EscapeDataString(id) + "/delete", new { confirmed = true, etag }, null, ct);
     public async Task<BackendIdentity> IdentityAsync(CancellationToken ct) => Read<BackendIdentity>(await SendAsync(HttpMethod.Get, "/identity", null, null, ct));
     public async Task SaveConsoleResumeAsync(string session, string? model, string? skill, CancellationToken ct) =>
         _ = await SendAsync(HttpMethod.Post, "/console/resume", new { session_id = Id(session), model, skill }, null, ct);

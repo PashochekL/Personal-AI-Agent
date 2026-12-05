@@ -15,6 +15,7 @@ public sealed class BackendOptions
     public int Workers { get; init; } = 2;
     public TimeSpan TaskTimeout { get; init; } = TimeSpan.FromMinutes(5);
     public TimeSpan PollInterval { get; init; } = TimeSpan.FromMilliseconds(300);
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
 
     public void Validate()
     {

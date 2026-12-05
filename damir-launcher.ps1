@@ -23,6 +23,30 @@ $personalTelegram = $Command -eq 'telegram'
 if ($personalTelegram) { $Command = 'run'; $env:DAMIR_TELEGRAM_AUTO_OPEN = '1' }
 Push-Location -LiteralPath $projectDir
 try {
+    function Get-DamirPhysicalDirectory([string] $path, [int] $depth = 0) {
+        if ($depth -gt 64) { throw 'Слишком много ссылок в пути рабочей папки.' }
+        $directory = [IO.DirectoryInfo]::new($path)
+        if ($null -ne $directory.LinkTarget) {
+            return Get-DamirPhysicalDirectory $directory.ResolveLinkTarget($true).FullName ($depth + 1)
+        }
+        if ($null -eq $directory.Parent) { return $directory.FullName }
+        return Join-Path (Get-DamirPhysicalDirectory $directory.Parent.FullName ($depth + 1)) $directory.Name
+    }
+    if ($Command -in 'run', 'backend', 'telegram-isolated', 'telegram-drain') {
+        $installPath = (Get-DamirPhysicalDirectory $projectDir).TrimEnd([IO.Path]::DirectorySeparatorChar)
+        $workspacePath = (Get-DamirPhysicalDirectory $invocationDir).TrimEnd([IO.Path]::DirectorySeparatorChar)
+        $comparison = if ($IsWindows -or $IsMacOS) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+        if ($Command -in 'telegram-isolated', 'telegram-drain' -and $workspacePath.Equals($installPath, $comparison)) {
+            $workspacePath = Get-DamirPhysicalDirectory (Join-Path $installPath 'workspace')
+        }
+        $separator = [IO.Path]::DirectorySeparatorChar
+        $privatePath = Get-DamirPhysicalDirectory (Join-Path $installPath '.uv-cache')
+        if (($installPath + $separator).StartsWith($workspacePath + $separator, $comparison) -or
+            ($privatePath + $separator).StartsWith($workspacePath + $separator, $comparison) -or
+            ($workspacePath + $separator).StartsWith($privatePath + $separator, $comparison)) {
+            throw 'Эта папка открывает служебные ключи Дамира. Перейди в отдельный workspace, например workspace/lab1-demo, и запусти ../../damir.cmd. Вход выполняется из корня.'
+        }
+    }
     if ($Command -in 'run', 'backend') {
         $launchPath = [IO.Path]::GetFullPath($invocationDir).TrimEnd([IO.Path]::DirectorySeparatorChar)
         $homePath = [IO.Path]::GetFullPath([Environment]::GetFolderPath('UserProfile')).TrimEnd([IO.Path]::DirectorySeparatorChar)

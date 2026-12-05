@@ -11,10 +11,14 @@
     <ProjectReference Include="../../gateway/Gateway.csproj" />
     <ProjectReference Include="../../memory/Memory.csproj" />
     <ProjectReference Include="../../observability/Observability.csproj" />
+    <ProjectReference Include="../../tools/integrations/Integrations.csproj" />
+    <ProjectReference Include="../telegram/transport/TelegramTransport.csproj" />
+    <Compile Include="../../tools/reminders/*.cs" Link="Reminders/%(Filename)%(Extension)" />
     <Compile Include="../../sandbox/*.cs" Link="Sandbox/%(Filename)%(Extension)" />
     <Compile Include="../../tools/shell/*.cs" Link="Shell/%(Filename)%(Extension)" />
     <Compile Include="../../tools/web/*.cs" Link="Web/%(Filename)%(Extension)" />
     <Content Include="../../../../config/damir-persona.txt" Link="damir-persona.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="spending.html" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="StackExchange.Redis" Version="3.4.35" />
   </ItemGroup>
 </Project>

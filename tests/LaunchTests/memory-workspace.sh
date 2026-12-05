@@ -2,6 +2,8 @@
 set -eu
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 fixture=$(mktemp -d)
+# macOS exposes /var through /private/var; compare the physical path used by damir.
+fixture=$(CDPATH= cd -- "$fixture" && pwd -P)
 trap 'rm -rf -- "$fixture"' EXIT
 mkdir -p "$fixture/damir/config" "$fixture/bin" "$fixture/Project A" "$fixture/Project B"
 # Windows checkouts can use CRLF; exercise the same shell program on Linux.
@@ -31,7 +33,7 @@ grep -q 'compose up -d --wait redis' "$MEMORY_CALL_LOG"
 grep -q 'compose run -d --rm --no-deps --build --name .* backend' "$MEMORY_CALL_LOG"
 grep -q 'compose run --no-deps --rm --build cli' "$MEMORY_CALL_LOG"
 if grep -q -- '--build agent' "$MEMORY_CALL_LOG"; then exit 1; fi
-grep -q 'stop --time 40 test-container' "$MEMORY_CALL_LOG"
+grep -q 'stop --time 40 damir-backend-' "$MEMORY_CALL_LOG"
 : > "$MEMORY_WORKSPACE_LOG"
 DAMIR_SESSION_ID=another-session sh "$fixture/damir/damir" run
 second=$(head -n 1 "$MEMORY_WORKSPACE_LOG")
@@ -55,8 +57,8 @@ DAMIR_MEMORY_ENABLED=0 sh "$fixture/damir/damir" backend
 [ "$(cat "$fixture/damir/.uv-cache/damir-backend-key")" = "$backend_key" ]
 cd "$fixture/damir"
 : > "$MEMORY_WORKSPACE_LOG"
-DAMIR_MEMORY_ENABLED=0 sh ./damir run
-case "$(head -n 1 "$MEMORY_WORKSPACE_LOG")" in "$fixture/damir|workspace-"*) ;; *) exit 1;; esac
+if DAMIR_MEMORY_ENABLED=0 sh ./damir run >/dev/null 2>&1; then exit 1; fi
+[ ! -s "$MEMORY_WORKSPACE_LOG" ]
 # Broad filesystem roots must be rejected before any Docker invocation.
 : > "$MEMORY_CALL_LOG"
 if HOME="$fixture/damir" sh ./damir run >/dev/null 2>&1; then exit 1; fi

@@ -96,7 +96,7 @@ public sealed partial class TelegramCompanion(TelegramApi telegram, BackendClien
                 await backend.TelegramConnectAsync(_bot, _lease, text[(text.IndexOf(' ') + 1)..].Trim(), user.Id, ct);
                 state = await backend.TelegramStateAsync(_bot, _lease, ct);
                 await ShowHistoryAsync(state.SessionId, user.Id, ct);
-                await telegram.SendMenuAsync(user.Id, $"Проект: {state.WorkspaceName}.\nДиалог открыт здесь. Пиши Дамиру как обычно — я помню разговор на компьютере.\nКонсоль пока приостановлена. Компьютер и окно Дамира должны оставаться включёнными.", ct);
+                await telegram.SendMenuAsync(user.Id, $"бурмалда (Дамир)\nПроект: {state.WorkspaceName}.\nДиалог открыт здесь. Пиши Дамиру как обычно — я помню разговор на компьютере.\nКонсоль пока приостановлена. Компьютер и окно Дамира должны оставаться включёнными.", ct);
             }
             catch (BackendException e) when (e.Status is HttpStatusCode.Forbidden or (HttpStatusCode)423)
             { await telegram.SendAsync(user.Id, state.UserId == user.Id ? e.Message + $"\nНа компьютере открыт проект: {state.WorkspaceName}. Старая ссылка его не переключает." : e.Message, ct); }

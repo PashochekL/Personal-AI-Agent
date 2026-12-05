@@ -47,7 +47,7 @@ try
     }
     using var paste = new TerminalPasteMode(Console.Out, !Console.IsInputRedirected && !Console.IsOutputRedirected);
     paste.SetEnabled(true);
-    Console.WriteLine($"Дамир готов. Модель: {selected ?? "не выбрана"}. /tg — продолжить в Telegram. /help — помощь.");
+    Console.WriteLine($"бурмалда (Дамир) готов. Модель: {selected ?? "не выбрана"}. /tg — продолжить в Telegram. /help — помощь.");
     if (await client.LatestAsync(session.SessionId, stop.Token) is not null)
         Console.WriteLine("Предыдущий запрос сохранён. /last — посмотреть ответ или дождаться завершения.");
 
@@ -84,6 +84,7 @@ try
             if (!isPaste && command == "/help")
             {
                 Console.WriteLine("/last — открыть последний ответ без ввода ID");
+                Console.WriteLine("/costs — денежный бюджет и расходы проекта\n/calendar-delete ID — посмотреть и подтвердить удаление события Google");
                 Console.WriteLine("/tg — продолжить этот диалог в Telegram\n/console — вернуть диалог на компьютер\n/models — выбрать модель\n/tokens — расход токенов\n/context — заполнение контекста\n/compress — сжать контекст\n/skill [имя|0] — выбрать или отменить навык\n/multi — многострочное сообщение\n/session [ID] — показать или открыть сессию\n/new — новая сессия\n/task ID — дождаться задачи\n/cancel ID — отменить задачу\n/retry — повторить отправку с тем же ключом\n/discard — забыть неясную отправку (задача могла быть принята)\n/github-login, /github-logout — подключить или отключить GitHub\n/exit — выход");
                 continue;
             }
@@ -91,6 +92,21 @@ try
             {
                 var usage = await client.UsageAsync(session.SessionId, turn.Token);
                 Console.WriteLine($"{(usage.MissingUsageResponses > 0 ? "≥" : "")}{usage.Total}"); continue;
+            }
+            if (!isPaste && command == "/costs")
+            { Console.WriteLine((await client.SpendingAsync(turn.Token)).GetRawText()); Console.WriteLine("Оценка по настроенным тарифам, не счёт провайдера. Дашборд: " + new Uri(address, "/dashboard")); continue; }
+            if (!isPaste && command.StartsWith("/calendar-delete ", StringComparison.Ordinal))
+            {
+                var id = command[17..].Trim();
+                var preview = await client.PreviewCalendarDeleteAsync(id, turn.Token);
+                // Escape untrusted event text before terminal output (including ANSI/control characters).
+                Console.WriteLine(preview.GetRawText());
+                Console.Write("Удалить это событие? Введи точно: УДАЛИТЬ (Enter — отмена): ");
+                var confirmation = await ConsoleInput.ReadAsync(Console.In, Console.Out, false, turn.Token);
+                if (!confirmation.IsPaste && !confirmation.Incomplete && confirmation.Text == "УДАЛИТЬ")
+                { await client.DeleteCalendarAsync(id, preview.GetProperty("etag").GetString()!, turn.Token); Console.WriteLine("Событие удалено."); }
+                else Console.WriteLine("Удаление отменено.");
+                continue;
             }
             if (!isPaste && command == "/session") { Console.WriteLine(session.SessionId); continue; }
             if (!isPaste && command == "/last")

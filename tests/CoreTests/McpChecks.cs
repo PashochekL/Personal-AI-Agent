@@ -43,6 +43,8 @@ internal static class McpChecks
             if (registry.Definitions().Single().Name != "mcp.test.echo") throw new Exception("MCP discovery failed");
             var result = await registry.ExecuteAsync(Call("hello"));
             if (!result.Success || result.Content != "hello") throw new Exception("MCP call failed");
+            result = await registry.ExecuteAsync(Call("resource"));
+            if (!result.Success || result.Content != "file contents") throw new Exception("MCP embedded text resource was lost");
             result = await registry.ExecuteAsync(Call("error"));
             if (result.Success || result.Error != "server error") throw new Exception("MCP error not propagated");
             result = await registry.ExecuteAsync(new ToolCall { Id = "bad", Name = "mcp.test.echo", Arguments = new Dictionary<string, JsonElement>() });
@@ -53,7 +55,7 @@ internal static class McpChecks
             catch (OperationCanceledException) { }
         }
         await server.WaitAsync(TimeSpan.FromSeconds(5));
-        return 5;
+        return 6;
     }
 
     private static ToolCall Call(string value) => new() { Id = "1", Name = "mcp.test.echo", Arguments = new Dictionary<string, JsonElement> { ["text"] = JsonSerializer.SerializeToElement(value) } };
@@ -84,5 +86,7 @@ internal static class McpChecks
         }
     }
 
-    private static object MakeResult(string value) => new { content = new[] { new { type = "text", text = value == "error" ? "server error" : value } }, isError = value == "error" };
+    private static object MakeResult(string value) => value == "resource"
+        ? new { content = new[] { new { type = "resource", resource = new { uri = "repo://synthetic/file.txt", mimeType = "text/plain", text = "file contents" } } } }
+        : new { content = new[] { new { type = "text", text = value == "error" ? "server error" : value } }, isError = value == "error" };
 }

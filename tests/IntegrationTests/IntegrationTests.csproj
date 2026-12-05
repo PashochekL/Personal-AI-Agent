@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../../src/ai_agent/tools/integrations/Integrations.csproj" /></ItemGroup>
+  <ItemGroup><Content Include="Fixtures/*.ics" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><Compile Include="../../examples/WebSearchService/SearchProvider.cs" Link="SearchProvider.cs" /></ItemGroup>
+</Project>

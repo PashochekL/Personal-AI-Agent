@@ -12,6 +12,8 @@ using System.Net.Sockets;
 using System.Text;
 
 StartupBanner.Show(Console.Out, !Console.IsOutputRedirected, () => Console.WindowWidth);
+if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DAMIR_BUDGET_USD")))
+{ Console.Error.WriteLine("Денежный бюджет поддерживается общим backend. Запусти ./damir run вместо старого SandboxConsole."); return 1; }
 var proxyKey = Environment.GetEnvironmentVariable("LITELLM_API_KEY");
 if (string.IsNullOrWhiteSpace(proxyKey)) { Console.Error.WriteLine("Set LITELLM_API_KEY."); return 1; }
 using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(120) };

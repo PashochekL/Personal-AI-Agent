@@ -112,6 +112,16 @@ static class ContextChecks
         var safeSummaryModel = new Model(new LlmResponse { Content = "summary" });
         _ = await new ContextWindow(12000).PrepareAsync(safeSummaryModel, [opaqueHistory, shortCurrent], shortCurrent, null, [], force: true);
         Check(!safeSummaryModel.Requests[0][1].Content!.Contains("opaque-sentinel"), "opaque continuation excluded from summarization prompt");
+        var retryCache = new MemorySummaryCache();
+        var retryWindow = new ContextWindow(12000, cache: retryCache);
+        var retryModel = new Model(new LlmResponse { Content = new string('я', 800) }, new LlmResponse { Content = "compact decisions" });
+        var retried = await retryWindow.PrepareAsync(retryModel, [opaqueHistory, shortCurrent], shortCurrent, null, [], sessionId: "retry", force: true);
+        Check(retryModel.Requests.Count == 2 && retried[0].Content!.Contains("compact decisions") && retryModel.Requests[0][0].Content!.Contains("1500 UTF-8 bytes"), "oversized UTF-8 summary gets one bounded retry with explicit size instructions");
+        await retryWindow.PrepareAsync(retryModel, [opaqueHistory, shortCurrent], shortCurrent, null, [], sessionId: "retry", force: true);
+        Check(retryModel.Requests.Count == 2, "only successful bounded summary is cached and reused");
+        var stillLarge = new Model(new LlmResponse { Content = new string('я', 800) }, new LlmResponse { Content = new string('я', 800) });
+        try { await new ContextWindow(12000).PrepareAsync(stillLarge, [opaqueHistory, shortCurrent], shortCurrent, null, [], force: true); throw new Exception("Unbounded summary accepted"); }
+        catch (ContextLimitException) { Check(stillLarge.Requests.Count == 2 && opaqueHistory.Content!.Length == 3000, "failed summary retries are bounded and original history stays intact"); }
         var small = new Message { Role = "user", Content = "hello" };
         var emptyModel = new Model();
         var untouched = await window.PrepareAsync(emptyModel, [small], small, null, []);

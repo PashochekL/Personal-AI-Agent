@@ -121,7 +121,8 @@ public sealed class LiteLlmClient : ILlmClient
     }
 
     private static object[] ResponseTools(IReadOnlyList<ToolDefinition> tools) =>
-        tools.Select(t => (object)new { type = "function", name = WireName(t.Name), description = t.Description, parameters = t.Parameters }).ToArray();
+        // Responses may otherwise make optional properties required. Core validates the original schema before execution.
+        tools.Select(t => (object)new { type = "function", name = WireName(t.Name), description = t.Description, parameters = t.Parameters, strict = false }).ToArray();
 
     public async Task<int> CountTokensAsync(IReadOnlyList<Message> messages, IReadOnlyList<ToolDefinition> tools, CancellationToken cancellationToken = default)
     {

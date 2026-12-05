@@ -11,7 +11,7 @@ public sealed record TelegramUpdate(long UpdateId, TelegramMessage? Message);
 public sealed class TelegramException(string message, bool fatal = false, int retryAfter = 2, int? statusCode = null) : Exception(message)
 {
     public bool Fatal { get; } = fatal;
-    public int RetryAfter { get; } = Math.Clamp(retryAfter, 1, 300);
+    public int RetryAfter { get; } = Math.Max(1, retryAfter);
     public int? StatusCode { get; } = statusCode;
 }
 
@@ -38,7 +38,7 @@ public sealed class TelegramApi(HttpClient http, string token)
             if (!response.IsSuccessStatusCode || !root.GetProperty("ok").GetBoolean())
             {
                 var retry = root.TryGetProperty("parameters", out var parameters) && parameters.TryGetProperty("retry_after", out var value) && value.TryGetInt32(out var seconds) ? seconds : 2;
-                throw new TelegramException("Telegram временно не принял запрос.", retryAfter: retry);
+                throw new TelegramException("Telegram временно не принял запрос.", retryAfter: retry, statusCode: (int)response.StatusCode);
             }
             return root.GetProperty("result").Clone();
         }
