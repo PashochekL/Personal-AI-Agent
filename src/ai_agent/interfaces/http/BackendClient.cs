@@ -94,6 +94,8 @@ public sealed class BackendClient
     }
     public async Task<string> TelegramLinkAsync(string session, long bot, string lease, string? model, string? skill, CancellationToken ct) =>
         Read<JsonElement>(await SendAsync(HttpMethod.Post, "/telegram/link", new { session_id = Id(session), bot_id = bot, lease, model, skill }, null, ct)).GetProperty("code").GetString()!;
+    public async Task TelegramFollowConsoleAsync(string session, long bot, string lease, string? model, string? skill, CancellationToken ct) =>
+        _ = await SendAsync(HttpMethod.Post, "/telegram/console", new { session_id = Id(session), bot_id = bot, lease, model, skill }, null, ct);
     private static string CompanionPath(long bot, string lease)
     {
         if (bot <= 0) throw new ArgumentException("Invalid bot.");

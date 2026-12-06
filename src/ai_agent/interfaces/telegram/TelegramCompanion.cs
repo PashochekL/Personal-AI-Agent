@@ -11,12 +11,19 @@ public sealed partial class TelegramCompanion(TelegramApi telegram, BackendClien
     private readonly CancellationTokenSource _stop = new();
     private long _bot;
     private string? _username;
+    private string? _session;
     private Task? _run;
     private readonly SemaphoreSlim _gate = new(1);
     private readonly object _pollSync = new();
     private CancellationTokenSource? _pollStop;
 
-    public async Task<string> LinkAsync(string session, string? model, string? skill, CancellationToken ct)
+    public Task<string> LinkAsync(string session, string? model, string? skill, CancellationToken ct) =>
+        RegisterAsync(session, model, skill, false, ct);
+
+    public async Task FollowConsoleAsync(string session, string? model, string? skill, CancellationToken ct) =>
+        _ = await RegisterAsync(session, model, skill, true, ct);
+
+    private async Task<string> RegisterAsync(string session, string? model, string? skill, bool followConsole, CancellationToken ct)
     {
         var enter = _gate.WaitAsync(ct);
         while (!enter.IsCompleted)
@@ -36,7 +43,25 @@ public sealed partial class TelegramCompanion(TelegramApi telegram, BackendClien
                 await telegram.EnsurePollingAsync(ct);
                 _bot = identity.Id; _username = identity.Username;
             }
-            var code = await backend.TelegramLinkAsync(session, _bot, _lease, model, skill, ct);
+            string? code = null;
+            if (followConsole)
+            {
+                await backend.TelegramFollowConsoleAsync(session, _bot, _lease, model, skill, ct);
+                if (_run is null || _session != session)
+                {
+                    // Replies typed before this console registration must not activate
+                    // or execute in the newly selected project. Keep durable deliveries.
+                    var state = await backend.TelegramStateAsync(_bot, _lease, ct);
+                    var backlog = await telegram.UpdatesAsync(-1, ct, timeout: 0);
+                    var offset = backlog.Length == 0 ? state.UpdateOffset : Math.Max(state.UpdateOffset, backlog.Max(u => u.UpdateId) + 1);
+                    // An already admitted but unreceipted message stays frozen until
+                    // its owner resumes this same session. Cross-session registration
+                    // is rejected by the backend while such an envelope exists.
+                    if (state.PendingMessage is null) await CheckpointAsync(state with { UpdateOffset = offset }, ct);
+                }
+            }
+            else code = await backend.TelegramLinkAsync(session, _bot, _lease, model, skill, ct);
+            _session = session;
             if (_run is null) { await telegram.SetSimpleCommandsAsync(ct, personal: true); _run = RunAsync(_stop.Token); }
             return $"https://t.me/{_username}?start={code}";
         }
@@ -106,22 +131,22 @@ public sealed partial class TelegramCompanion(TelegramApi telegram, BackendClien
             // No history, status or file access before a valid one-time link.
             await telegram.SendAsync(user.Id, "Открой ссылку, которую Дамир показывает по /tg в консоли на твоём компьютере.", ct);
         }
-        else if (!state.Connected)
-            await telegram.SendAsync(user.Id, $"На компьютере открыт проект: {state.WorkspaceName}. Это новый запуск. Открой свежую ссылку из консоли, прежде чем продолжать здесь. Старые сообщения не выполняются в новой папке.", ct);
+        else if (!state.Connected && text != "Продолжить здесь")
+            await telegram.SendMenuAsync(user.Id, $"На компьютере открыт проект: {state.WorkspaceName}. Нажми «Продолжить здесь», чтобы подключиться к этому диалогу. До подключения сообщения не выполняются.", ct);
         else if (text is "Помощь" or "/help" or "/start")
             await telegram.SendMenuAsync(user.Id, $"Проект: {state.WorkspaceName}. Просто напиши сообщение. Можно попросить прислать файл из этой рабочей папки.\n«Команды» — сжатие, контекст, токены, модель и навыки. «Продолжить здесь» возвращает диалог в Telegram. «На компьютер» возвращает его в консоль. «Остановить» прерывает текущий ответ.\nКогда компьютер или Дамир выключен, бот не отвечает.", ct);
         else if (text == "Продолжить здесь")
         {
             try
             {
-                if (state.Channel != "telegram") await backend.TelegramResumeAsync(_bot, _lease, state.SessionId, user.Id, ct);
+                if (!state.Connected || state.Channel != "telegram") await backend.TelegramResumeAsync(_bot, _lease, state.SessionId, user.Id, ct);
                 await ShowHistoryAsync(state.SessionId, user.Id, ct);
                 await telegram.SendMenuAsync(user.Id, $"Проект: {state.WorkspaceName}. Диалог снова в Telegram. Можно писать здесь; консоль пока приостановлена.", ct);
             }
             catch (BackendException e) when (e.Status == (HttpStatusCode)423)
             { await telegram.SendMenuAsync(user.Id, "Дамир ещё отвечает на компьютере. Дождись ответа, затем снова нажми «Продолжить здесь».", ct); }
             catch (BackendException e) when (e.Status == HttpStatusCode.Forbidden)
-            { await telegram.SendMenuAsync(user.Id, "Подключение диалога изменилось. Получи новую ссылку через /tg в консоли.", ct); }
+            { await telegram.SendMenuAsync(user.Id, "Подключение диалога изменилось. Нажми «Продолжить здесь» ещё раз, когда текущий запуск будет готов.", ct); }
         }
         else if (text == "На компьютер")
         {

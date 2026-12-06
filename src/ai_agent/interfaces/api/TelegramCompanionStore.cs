@@ -46,7 +46,12 @@ public sealed partial class PostgresTaskStore
         if ((bool)(await busy.ExecuteScalarAsync(ct))!) throw new TaskAdmissionException(423, "Дождись ответа или останови его перед переключением.");
     }
 
-    public async Task<string> CreateTelegramLinkAsync(CompanionLink link, CancellationToken ct)
+    public Task<string> CreateTelegramLinkAsync(CompanionLink link, CancellationToken ct) => RegisterTelegramAsync(link, false, ct);
+
+    public async Task FollowConsoleAsync(CompanionLink link, CancellationToken ct) =>
+        _ = await RegisterTelegramAsync(link, true, ct);
+
+    private async Task<string> RegisterTelegramAsync(CompanionLink link, bool followConsole, CancellationToken ct)
     {
         if (link.BotId <= 0 || link.Lease is not { Length: 32 } || !link.Lease.All(char.IsAsciiHexDigit) ||
             link.SessionId is not { Length: 32 } || !link.SessionId.All(char.IsAsciiHexDigit)) throw new TaskAdmissionException(400, "Invalid connection.");
@@ -58,7 +63,7 @@ public sealed partial class PostgresTaskStore
         await using (var existing = Scoped("SELECT EXISTS(SELECT 1 FROM damir_telegram_companion WHERE owner_id=$1 AND project_id=$2 AND bot_id=$3 AND session_id=$4)", connection, transaction))
         {
             existing.Parameters.AddWithValue(link.BotId); existing.Parameters.AddWithValue(link.SessionId);
-            if (!(bool)(await existing.ExecuteScalarAsync(ct))!) await LockIdleAsync(link.SessionId, connection, transaction, ct);
+            if (!followConsole && !(bool)(await existing.ExecuteScalarAsync(ct))!) await LockIdleAsync(link.SessionId, connection, transaction, ct);
         }
         await using var command = Scoped("""
             INSERT INTO damir_telegram_companion(bot_id,owner_id,project_id,session_id,link_hash,link_expires,lease,lease_expires,model,skill)
@@ -81,6 +86,20 @@ public sealed partial class PostgresTaskStore
         command.Parameters.Add(new NpgsqlParameter { Value = (object?)link.Model ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
         command.Parameters.Add(new NpgsqlParameter { Value = (object?)link.Skill ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
         if (await command.ExecuteScalarAsync(ct) is null) throw new TaskAdmissionException(423, "Этот бот уже открыт в другом Дамире или ещё доставляет ответ.");
+        if (followConsole)
+        {
+            // Registration advertises the console session; the owner's button will
+            // transfer input later. Never interrupt work or an unfinished delivery.
+            await using var console = Scoped("""
+                UPDATE damir_api_sessions SET input_channel='console'
+                WHERE owner_id=$1 AND project_id=$2 AND session_id=$3
+                    AND NOT EXISTS(SELECT 1 FROM damir_api_tasks WHERE session_id=$3 AND status IN ('PENDING','RUNNING'))
+                    AND EXISTS(SELECT 1 FROM damir_telegram_companion WHERE bot_id=$4 AND session_id=$3
+                        AND confirmed_lease IS DISTINCT FROM lease AND pending_message IS NULL AND pending_task IS NULL AND parts IS NULL)
+                """, connection, transaction);
+            console.Parameters.AddWithValue(link.SessionId); console.Parameters.AddWithValue(link.BotId);
+            await console.ExecuteNonQueryAsync(ct);
+        }
         await transaction.CommitAsync(ct);
         return code;
     }
@@ -130,14 +149,17 @@ public sealed partial class PostgresTaskStore
     public async Task ResumeTelegramAsync(long botId, string lease, CompanionResume resume, CancellationToken ct)
     {
         var state = await TelegramStateAsync(botId, lease, ct);
-        if (!state.Connected || resume.UserId <= 0 || state.UserId != resume.UserId || state.SessionId != resume.SessionId)
+        // The account is bound once by a deep link. A fresh button press confirms the
+        // console's current session, even after restarting in another workspace.
+        if (resume.UserId <= 0 || state.UserId != resume.UserId || state.SessionId != resume.SessionId)
             throw new TaskAdmissionException(403, "Telegram account or dialogue mismatch.");
         await using var connection = await database.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
         await LockIdleAsync(resume.SessionId, connection, transaction, ct);
         await using var binding = Scoped("""
-            SELECT session_id FROM damir_telegram_companion
-            WHERE owner_id=$1 AND project_id=$2 AND bot_id=$3 AND lease=$4 AND confirmed_lease=lease AND session_id=$5 AND user_id=$6 FOR UPDATE
+            UPDATE damir_telegram_companion SET confirmed_lease=lease,link_hash=NULL,link_expires=NULL
+            WHERE owner_id=$1 AND project_id=$2 AND bot_id=$3 AND lease=$4 AND session_id=$5 AND user_id=$6
+            RETURNING session_id
             """, connection, transaction);
         binding.Parameters.AddWithValue(botId); binding.Parameters.AddWithValue(lease);
         binding.Parameters.AddWithValue(resume.SessionId); binding.Parameters.AddWithValue(resume.UserId);

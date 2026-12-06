@@ -62,6 +62,11 @@ internal static class WorkspaceHandoffChecks
             string oldLink;
             await using (var companionA = new TelegramCompanion(new TelegramApi(httpA, bot + ":synthetic_workspace_token"), a.Client, TextWriter.Null))
             {
+                await companionA.FollowConsoleAsync(sessionA, null, null, ct);
+                var initialLease = await Lease();
+                await Send(stubA, a.Client, initialLease, 0, "Продолжить здесь");
+                Check((await a.Client.TelegramStateAsync(bot, initialLease, ct)).UserId is null,
+                    "continue button cannot replace the first account binding by deep link");
                 oldLink = await companionA.LinkAsync(sessionA, null, null, ct); var lease = await Lease();
                 await Send(stubA, a.Client, lease, 1, "/start " + oldLink.Split("?start=")[1]);
                 await Send(stubA, a.Client, lease, 2, "telegram-in-folder-a"); await Finish(a.Client, lease);
@@ -76,31 +81,46 @@ internal static class WorkspaceHandoffChecks
             var sessionB = (await b.Client.ResolveSessionAsync("folder-default", ct)).SessionId;
             Check(sessionA != sessionB, "the same default dialogue name resolves separately in another folder");
             var seedB = await b.Client.SubmitAsync(new(sessionB, "only-folder-b", RequestKey: "seed-b"), ct); await b.Client.WaitAsync(seedB.TaskId, ct);
-            // Even a project previously left in Telegram mode must require confirmation for this run.
+            // A previously used project starts in the console, then its owner can
+            // select it from the existing bot chat without another deep link.
             await using (var leaveTelegram = database.CreateCommand("UPDATE damir_api_sessions SET input_channel='telegram' WHERE session_id=$1"))
             { leaveTelegram.Parameters.AddWithValue(sessionB); await leaveTelegram.ExecuteNonQueryAsync(ct); }
             using var stubB = new CompanionChecks.TelegramTransport(bot); using var httpB = new HttpClient(stubB);
             await using (var companionB = new TelegramCompanion(new TelegramApi(httpB, bot + ":synthetic_workspace_token"), b.Client, TextWriter.Null))
             {
-                var linkB = await companionB.LinkAsync(sessionB, null, null, ct); var lease = await Lease();
+                stubB.Incoming.Enqueue(new(3, new(3, new(900001, false, null), new(900001, "private"), "Продолжить здесь")));
+                stubB.Incoming.Enqueue(new(4, new(4, new(900001, false, null), new(900001, "private"), "queued-before-new-console")));
+                await companionB.FollowConsoleAsync(sessionB, null, null, ct); var lease = await Lease();
                 var state = await b.Client.TelegramStateAsync(bot, lease, ct);
-                Check(!state.Connected && state.WorkspaceName == "Workspace B", "switching folders clears Telegram confirmation and exposes the current workspace label");
-                await Send(stubB, b.Client, lease, 3, "old-chat-must-not-run-in-b");
-                await Send(stubB, b.Client, lease, 4, "Продолжить здесь");
-                await Send(stubB, b.Client, lease, 5, "Сжать контекст");
+                Check(!state.Connected && state.Channel == "console" && state.WorkspaceName == "Workspace B" && state.UpdateOffset == 5,
+                    "console startup registers project B and skips Telegram updates queued before registration");
+                await Send(stubB, b.Client, lease, 5, "old-chat-must-not-run-in-b");
+                await Send(stubB, b.Client, lease, 6, "Сжать контекст");
                 Check(!(await b.Client.MessagesAsync(sessionB, ct)).Any(m => m.Content == "old-chat-must-not-run-in-b") &&
-                    (await b.Client.LatestAsync(sessionB, ct))?.TaskId == seedB.TaskId, "old-chat messages and buttons cannot execute in the newly opened folder");
-                Check(stubB.Messages.Any(m => m.Text.Contains("Workspace B") && m.Text.Contains("свежую ссылку")), "old chat tells the owner which folder needs a fresh link");
-                try { await b.Client.TelegramResumeAsync(bot, lease, sessionB, 900001, ct); throw new Exception("Expected fresh confirmation"); }
-                catch (BackendException e) { Check(e.Status == HttpStatusCode.Forbidden, "backend also rejects button resume before fresh project confirmation"); }
-                await Send(stubB, b.Client, lease, 6, "/start " + oldLink.Split("?start=")[1]);
+                    (await b.Client.LatestAsync(sessionB, ct))?.TaskId == seedB.TaskId, "messages and command buttons wait for explicit resume in the new project");
+                Check(stubB.Messages.Any(m => m.Text.Contains("Workspace B") && m.Text.Contains("Продолжить здесь")),
+                    "existing chat names the latest console project and offers its continue button");
+                var busy = await b.Client.SubmitAsync(new(sessionB, "hold", RequestKey: "busy-new-folder"), ct);
+                await Send(stubB, b.Client, lease, 7, "Продолжить здесь");
+                Check(!(await b.Client.TelegramStateAsync(bot, lease, ct)).Connected,
+                    "first button resume in a new project cannot interrupt console work");
+                await b.Client.CancelAsync(busy.TaskId, ct); await b.Client.WaitAsync(busy.TaskId, ct);
+                await Send(stubB, b.Client, lease, 8, "/start " + oldLink.Split("?start=")[1]);
                 Check(!(await b.Client.TelegramStateAsync(bot, lease, ct)).Connected, "an old project A link cannot activate project B");
-                await Send(stubB, b.Client, lease, 7, "/start " + linkB.Split("?start=")[1], 900002);
-                Check(!(await b.Client.TelegramStateAsync(bot, lease, ct)).Connected, "another Telegram account cannot claim the new folder link");
-                await Send(stubB, b.Client, lease, 8, "/start " + linkB.Split("?start=")[1]);
-                await Send(stubB, b.Client, lease, 9, "telegram-in-folder-b"); await Finish(b.Client, lease);
+                await Send(stubB, b.Client, lease, 9, "Продолжить здесь", 900002);
+                Check(!(await b.Client.TelegramStateAsync(bot, lease, ct)).Connected &&
+                    !stubB.Messages.Any(m => m.User == 900002 && m.Text.Contains("Workspace B")),
+                    "another account cannot resume or learn the new console project");
+                await Send(stubB, b.Client, lease, 10, "Продолжить здесь");
+                Check((await b.Client.TelegramStateAsync(bot, lease, ct)) is { Connected: true, Channel: "telegram" },
+                    "bound owner resumes the latest console project without /tg or a new link");
+                try { await b.Client.SubmitAsync(new(sessionB, "blocked-after-resume", RequestKey: "blocked-b"), ct); throw new Exception("Expected channel lock"); }
+                catch (BackendException e) { Check(e.Status == (HttpStatusCode)423, "new-project button resume also blocks console admission"); }
+                await Send(stubB, b.Client, lease, 11, "telegram-in-folder-b"); await Finish(b.Client, lease);
                 var historyB = await b.Client.MessagesAsync(sessionB, ct);
-                Check(historyB.Any(m => m.Content == "telegram-in-folder-b") && !historyB.Any(m => m.Content == "only-folder-a"), "fresh link activates only project B and its own persistent history");
+                Check(historyB.Any(m => m.Content == "telegram-in-folder-b") &&
+                    !historyB.Any(m => m.Content is "only-folder-a" or "queued-before-new-console"),
+                    "button resume uses only project B history and never executes its pre-start backlog");
             }
             await Close(b.App);
             var reopened = await Open(projectA, "Workspace A");
@@ -109,11 +129,21 @@ internal static class WorkspaceHandoffChecks
             using var stubReturn = new CompanionChecks.TelegramTransport(bot); using var httpReturn = new HttpClient(stubReturn);
             await using (var companionReturn = new TelegramCompanion(new TelegramApi(httpReturn, bot + ":synthetic_workspace_token"), reopened.Client, TextWriter.Null))
             {
-                var link = await companionReturn.LinkAsync(sessionA, null, null, ct); var lease = await Lease();
-                await Send(stubReturn, reopened.Client, lease, 10, "old-b-chat-must-not-run-in-a");
-                Check(!(await reopened.Client.MessagesAsync(sessionA, ct)).Any(m => m.Content == "old-b-chat-must-not-run-in-a"), "returning to A also blocks stale Telegram input until its new link is opened");
-                await Send(stubReturn, reopened.Client, lease, 11, "/start " + link.Split("?start=")[1]);
+                await companionReturn.FollowConsoleAsync(sessionA, null, null, ct); var lease = await Lease();
+                await Send(stubReturn, reopened.Client, lease, 12, "old-b-chat-must-not-run-in-a");
+                Check(!(await reopened.Client.MessagesAsync(sessionA, ct)).Any(m => m.Content == "old-b-chat-must-not-run-in-a"),
+                    "returning to A also waits for its owner's continue button");
+                await Send(stubReturn, reopened.Client, lease, 13, "Продолжить здесь");
                 Check(stubReturn.Messages.Any(m => m.Text.Contains("telegram-in-folder-a")) && !stubReturn.Messages.Any(m => m.Text.Contains("only-folder-b")), "reconnection previews the restored A dialogue without B history");
+                await reopened.Client.ReturnToConsoleAsync(sessionA, ct);
+                var newSession = (await reopened.Client.CreateSessionAsync(ct)).SessionId;
+                await companionReturn.FollowConsoleAsync(newSession, null, null, ct);
+                Check((await reopened.Client.TelegramStateAsync(bot, lease, ct)) is { Connected: false } changed && changed.SessionId == newSession,
+                    "changing the console dialogue updates the receiver even without a process restart");
+                await Send(stubReturn, reopened.Client, lease, 14, "Продолжить здесь");
+                Check((await reopened.Client.TelegramStateAsync(bot, lease, ct)).SessionId == newSession &&
+                    (await reopened.Client.MessagesAsync(newSession, ct)).Count == 0,
+                    "continue button selects the latest console dialogue without copying previous history");
             }
             return count;
         }
@@ -134,6 +164,7 @@ internal static class WorkspaceHandoffChecks
         public Task<IAgent> CreateAsync(CancellationToken cancellationToken) => Task.FromResult<IAgent>(this);
         public async Task<AgentResult> RunAsync(string sessionId, string userMessage, CancellationToken cancellationToken = default)
         {
+            if (userMessage == "hold") await Task.Delay(Timeout.Infinite, cancellationToken);
             await history.AppendMessageAsync(sessionId, new Message { Role = "user", Content = userMessage }, cancellationToken);
             var answer = workspace + ": " + userMessage;
             await history.AppendMessageAsync(sessionId, new Message { Role = "assistant", Content = answer }, cancellationToken);

@@ -39,12 +39,26 @@ try
     string? pendingSkill = null;
     Submission? pending = null;
     string? activeTask = null;
+    async Task<bool> FollowConsoleAsync(string sessionId, string? skill, CancellationToken ct)
+    {
+        if (companion is null) return true;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        try { await companion.FollowConsoleAsync(sessionId, selected, skill, timeout.Token); return true; }
+        catch (Exception e) when (e is BackendException or TelegramException || e is OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            Console.Error.WriteLine("Не удалось подключить Telegram к текущему диалогу. Заверши прежний запуск Дамира и повтори /tg. Консоль доступна.");
+            return false;
+        }
+    }
     if (Environment.GetEnvironmentVariable("DAMIR_TELEGRAM_AUTO_OPEN") == "1" && companion is not null)
     {
         var resume = await client.ConsoleResumeAsync(stop.Token);
         if (resume is not null) { session = await client.SessionAsync(resume.SessionId, stop.Token); selected = resume.Model; pendingSkill = resume.Skill; }
+        await FollowConsoleAsync(session.SessionId, pendingSkill, stop.Token);
         Console.WriteLine("Открой ссылку и нажми «Начать»: " + await companion.LinkAsync(session.SessionId, selected, pendingSkill, stop.Token));
     }
+    else await FollowConsoleAsync(session.SessionId, pendingSkill, stop.Token);
     using var paste = new TerminalPasteMode(Console.Out, !Console.IsInputRedirected && !Console.IsOutputRedirected);
     paste.SetEnabled(true);
     Console.WriteLine($"Дамир готов. Модель: {selected ?? "не выбрана"}. /help — посмотреть команды.");
@@ -144,7 +158,9 @@ try
             if (!isPaste && command is "/github-logout" or "damir github-logout") return 72;
             if (!isPaste && (command == "/new" || command.StartsWith("/session ", StringComparison.Ordinal)))
             {
-                session = command == "/new" ? await client.CreateSessionAsync(turn.Token) : await client.SessionAsync(command[9..].Trim(), turn.Token);
+                var nextSession = command == "/new" ? await client.CreateSessionAsync(turn.Token) : await client.SessionAsync(command[9..].Trim(), turn.Token);
+                if (!await FollowConsoleAsync(nextSession.SessionId, null, turn.Token)) continue;
+                session = nextSession;
                 pendingSkill = null; Console.WriteLine($"Сессия: {session.SessionId}"); continue;
             }
             if (!isPaste && command == "/models")

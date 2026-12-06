@@ -9,6 +9,8 @@ public static class TelegramCompanionRoutes
         app.MapGet("/console/resume", async (PostgresTaskStore store, CancellationToken ct) => Results.Json(await store.ConsoleResumeAsync(ct)));
         app.MapPost("/telegram/link", async (CompanionLink link, PostgresTaskStore store, CancellationToken ct) =>
             Results.Json(new { code = await store.CreateTelegramLinkAsync(link, ct) }));
+        app.MapPost("/telegram/console", async (CompanionLink link, PostgresTaskStore store, CancellationToken ct) =>
+        { await store.FollowConsoleAsync(link, ct); return Results.NoContent(); });
         app.MapGet("/telegram/{botId:long}/{lease}", async (long botId, string lease, PostgresTaskStore store, CancellationToken ct) =>
             Results.Json(await store.TelegramStateAsync(botId, lease, ct)));
         app.MapPost("/telegram/{botId:long}/{lease}/connect", async (long botId, string lease, CompanionConnect connect, PostgresTaskStore store, CancellationToken ct) =>

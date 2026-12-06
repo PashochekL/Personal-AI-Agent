@@ -219,7 +219,7 @@ internal static class CompanionChecks
                         }
                         await Task.Delay(30, ct);
                         var offset = body.RootElement.GetProperty("offset").GetInt64();
-                        result = Incoming.Where(u => u.UpdateId >= offset).ToArray(); break;
+                        result = offset < 0 ? Incoming.ToArray().TakeLast(1).ToArray() : Incoming.Where(u => u.UpdateId >= offset).ToArray(); break;
                     case "sendMessage":
                         var text = body.RootElement.GetProperty("text").GetString()!;
                         Messages.Enqueue((body.RootElement.GetProperty("chat_id").GetInt64(), text));
