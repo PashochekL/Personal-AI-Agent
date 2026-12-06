@@ -48,6 +48,11 @@ internal static class CliCompositionChecks
         Check(badSkill.StatusCode == HttpStatusCode.BadRequest, "missing skill rejected without queueing work");
         var transcript = await RunCliAsync(http.BaseAddress!, key, "/skill merged-skill\ncli-from-process\n/tokens\n/context\n/compress\n/session\n/exit\n");
         Check(transcript.ExitCode == 0 && transcript.Output.Contains("saved through Core") && transcript.Output.Contains("Готово.") && !transcript.Output.Contains(key), "real CLI process uses HTTP commands and exits without leaking credentials");
+        var help = await RunCliAsync(http.BaseAddress!, key, "/help\n/exit\n");
+        var helpStart = help.Output.IndexOf("/tg — продолжить разговор", StringComparison.Ordinal);
+        var helpEnd = help.Output.IndexOf("/exit — выйти из Дамира", helpStart < 0 ? 0 : helpStart, StringComparison.Ordinal);
+        var helpText = helpStart >= 0 && helpEnd >= helpStart ? help.Output[helpStart..helpEnd] : "";
+        Check(help.ExitCode == 0 && helpText.Contains("/models") && helpText.Contains("/compress") && !helpText.Contains("/session") && !helpText.Contains("/task ID") && !helpText.Contains("/retry") && !helpText.Contains("/discard"), "help shows everyday commands without internal task operations");
         var reconnect = await RunCliAsync(http.BaseAddress!, key, "/session\n/exit\n");
         Check(reconnect.ExitCode == 0 && reconnect.Output.Contains("/last") && !reconnect.Output.Contains("Последняя задача:"), "real CLI restart offers the saved receipt without exposing technical task IDs");
         return count;

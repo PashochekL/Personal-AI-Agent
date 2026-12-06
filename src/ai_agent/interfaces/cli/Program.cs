@@ -47,7 +47,7 @@ try
     }
     using var paste = new TerminalPasteMode(Console.Out, !Console.IsInputRedirected && !Console.IsOutputRedirected);
     paste.SetEnabled(true);
-    Console.WriteLine($"бурмалда (Дамир) готов. Модель: {selected ?? "не выбрана"}. /tg — продолжить в Telegram. /help — помощь.");
+    Console.WriteLine($"Дамир готов. Модель: {selected ?? "не выбрана"}. /help — посмотреть команды.");
     if (await client.LatestAsync(session.SessionId, stop.Token) is not null)
         Console.WriteLine("Предыдущий запрос сохранён. /last — посмотреть ответ или дождаться завершения.");
 
@@ -83,9 +83,7 @@ try
         {
             if (!isPaste && command == "/help")
             {
-                Console.WriteLine("/last — открыть последний ответ без ввода ID");
-                Console.WriteLine("/costs — денежный бюджет и расходы проекта\n/calendar-delete ID — посмотреть и подтвердить удаление события Google");
-                Console.WriteLine("/tg — продолжить этот диалог в Telegram\n/console — вернуть диалог на компьютер\n/models — выбрать модель\n/tokens — расход токенов\n/context — заполнение контекста\n/compress — сжать контекст\n/skill [имя|0] — выбрать или отменить навык\n/multi — многострочное сообщение\n/session [ID] — показать или открыть сессию\n/new — новая сессия\n/task ID — дождаться задачи\n/cancel ID — отменить задачу\n/retry — повторить отправку с тем же ключом\n/discard — забыть неясную отправку (задача могла быть принята)\n/github-login, /github-logout — подключить или отключить GitHub\n/exit — выход");
+                Console.WriteLine("/tg — продолжить разговор в Telegram\n/console — вернуться к разговору на компьютере\n/models — выбрать модель\n/skill — выбрать навык\n/context — посмотреть заполнение контекста\n/compress — сжать контекст\n/tokens — посмотреть расход токенов\n/costs — посмотреть расходы проекта\n/multi — написать многострочное сообщение\n/github-login — подключить GitHub\n/github-logout — отключить GitHub\n/calendar-delete ID — подтвердить удаление события Google\n/exit — выйти из Дамира");
                 continue;
             }
             if (!isPaste && command == "/tokens")
