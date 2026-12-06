@@ -9,6 +9,8 @@ namespace AiAgent.Api;
 /// <summary>Durable admission, ordered execution and terminal results. Redis carries only notifications.</summary>
 public sealed partial class PostgresTaskStore(NpgsqlDataSource database, BackendOptions options)
 {
+    public sealed record SessionSummary(string SessionId, string Title, string Preview, DateTimeOffset UpdatedAt, string Channel);
+
     private NpgsqlCommand Scoped(string sql, NpgsqlConnection? connection = null, NpgsqlTransaction? transaction = null)
     {
         var command = connection is null ? database.CreateCommand(sql) : new NpgsqlCommand(sql, connection, transaction);
@@ -67,6 +69,47 @@ public sealed partial class PostgresTaskStore(NpgsqlDataSource database, Backend
         command.Parameters.AddWithValue(session.SessionId);
         await command.ExecuteNonQueryAsync(ct);
         return session;
+    }
+
+    public async Task<IReadOnlyList<SessionSummary>> ListSessionsAsync(CancellationToken ct = default)
+    {
+        await using var command = Scoped("""
+            SELECT s.session_id,
+                   LEFT(first_task.user_message, 80),
+                   LEFT(last_task.user_message, 140),
+                   COALESCE(last_task.updated_at, s.created_at),
+                   s.input_channel
+            FROM damir_api_sessions s
+            JOIN LATERAL (
+                SELECT t.user_message
+                FROM damir_api_tasks t
+                WHERE t.session_id = s.session_id
+                ORDER BY t.sequence ASC
+                LIMIT 1
+            ) first_task ON true
+            JOIN LATERAL (
+                SELECT t.user_message, t.updated_at
+                FROM damir_api_tasks t
+                WHERE t.session_id = s.session_id
+                ORDER BY t.sequence DESC
+                LIMIT 1
+            ) last_task ON true
+            WHERE s.owner_id=$1 AND s.project_id=$2
+            ORDER BY COALESCE(last_task.updated_at, s.created_at) DESC
+            LIMIT 100
+            """);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var result = new List<SessionSummary>();
+        while (await reader.ReadAsync(ct))
+        {
+            result.Add(new SessionSummary(
+                reader.GetString(0),
+                reader.GetString(1),
+                reader.GetString(2),
+                reader.GetFieldValue<DateTimeOffset>(3),
+                reader.GetString(4)));
+        }
+        return result;
     }
 
     public async Task<bool> HasSessionAsync(string id, CancellationToken ct = default)

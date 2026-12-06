@@ -148,6 +148,7 @@ public static class BackendApplication
             context.Response.Headers.Location = "/sessions/" + session.SessionId;
             return Model(session, 201);
         });
+        app.MapGet("/sessions", async (PostgresTaskStore store, CancellationToken token) => Results.Json(await store.ListSessionsAsync(token)));
         app.MapPost("/sessions/named/{name}", async (string name, PostgresTaskStore store, CancellationToken token) =>
             Model(await store.ResolveSessionAsync(name, token)));
         app.MapGet("/console", async (IBackendAgentFactory factory, CancellationToken token) =>
