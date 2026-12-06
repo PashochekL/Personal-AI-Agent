@@ -122,9 +122,11 @@ public sealed class AgentWorker(PostgresTaskStore store, RedisTaskQueue queue, I
         using var monitorStop = CancellationTokenSource.CreateLinkedTokenSource(hostToken);
         var monitor = MonitorAsync(task.TaskId, sessionLease, run, monitorStop.Token);
         AgentResult result;
+        var selection = new TaskSelection();
         try
         {
-            var selection = await store.SelectionAsync(task.TaskId, run.Token);
+            selection = await store.SelectionAsync(task.TaskId, run.Token);
+            activity?.SetTag("gen_ai.request.model", selection.Model);
             result = await agents.ExecuteAsync(task, selection, run.Token);
             result.Validate();
             if (result.SessionId != task.SessionId) throw new InvalidOperationException("Mismatched session");
@@ -141,8 +143,10 @@ public sealed class AgentWorker(PostgresTaskStore store, RedisTaskQueue queue, I
         try { await store.FinishAsync(task, result, save.Token); }
         catch (Exception e) when (e is NpgsqlException or OperationCanceledException)
         { AgentTelemetry.TaskFinished(activity, "FAILED", Stopwatch.GetElapsedTime(started).TotalSeconds); Ready = false; lifetime.StopApplication(); throw; }
-        AgentTelemetry.TaskFinished(activity, result.Status.ToString(), Stopwatch.GetElapsedTime(started).TotalSeconds);
-        logger.LogInformation("Task {TaskId} finished", task.TaskId);
+        var durationSeconds = Stopwatch.GetElapsedTime(started).TotalSeconds;
+        AgentTelemetry.TaskFinished(activity, result.Status.ToString(), durationSeconds);
+        logger.LogInformation("Task {TaskId} finished with status {Status}; duration_seconds={DurationSeconds}; model={Model}",
+            task.TaskId, result.Status, durationSeconds, selection.Model ?? "default");
     }
 
     private async Task MonitorAsync(string id, NpgsqlConnection lease, CancellationTokenSource run, CancellationToken ct)

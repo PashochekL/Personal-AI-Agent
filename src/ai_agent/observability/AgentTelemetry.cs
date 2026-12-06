@@ -15,7 +15,22 @@ public static class AgentTelemetry
     private static readonly Counter<long> Tasks = Meter.CreateCounter<long>("damir.task.completed", "{task}");
     private static readonly Histogram<double> Duration = Meter.CreateHistogram<double>("damir.task.duration", "s");
     internal static readonly Counter<long> Tokens = Meter.CreateCounter<long>("damir.llm.tokens", "{token}");
+    internal static readonly Counter<long> LlmCalls = Meter.CreateCounter<long>("damir.llm.calls", "{call}");
     internal static readonly Histogram<double> LlmDuration = Meter.CreateHistogram<double>("damir.llm.duration", "s");
+    internal static readonly Counter<double> EstimatedCost = Meter.CreateCounter<double>("damir.cost.estimated_usd", "USD");
+    internal static readonly Counter<double> ReservedCost = Meter.CreateCounter<double>("damir.cost.reserved_usd", "USD");
+    internal static readonly Counter<long> CostCalls = Meter.CreateCounter<long>("damir.cost.calls", "{call}");
+    internal static readonly Counter<long> UnknownCostCalls = Meter.CreateCounter<long>("damir.cost.unknown", "{call}");
+
+    public static void RecordCost(string model, string kind, string status, decimal? estimatedUsd, decimal? reservedUsd)
+    {
+        var safeModel = model.Length <= 128 && model.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' or '/' or ':') ? model : "custom";
+        var tags = new TagList { { "model", safeModel }, { "kind", kind }, { "status", status } };
+        CostCalls.Add(1, tags);
+        if (estimatedUsd is { } estimated && estimated >= 0) EstimatedCost.Add((double)estimated, tags);
+        else UnknownCostCalls.Add(1, tags);
+        if (reservedUsd is { } reserved && reserved >= 0) ReservedCost.Add((double)reserved, tags);
+    }
 
     public static string? CaptureTraceParent() => Source.HasListeners() && Activity.Current?.IdFormat == ActivityIdFormat.W3C ? Activity.Current.Id : null;
 

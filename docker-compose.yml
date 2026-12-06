@@ -89,7 +89,7 @@ services:
     command: ["--config=/etc/otelcol/config.yaml"]
     volumes:
       - ./config/otel-collector.yaml:/etc/otelcol/config.yaml:ro
-    networks: [agent_internal]
+    networks: [agent_internal, observability]
     user: "65532:65532"
     read_only: true
     tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
@@ -99,6 +99,85 @@ services:
     mem_limit: 128m
     cpus: 0.5
     restart: unless-stopped
+    depends_on:
+      tempo:
+        condition: service_started
+      prometheus:
+        condition: service_started
+  tempo:
+    profiles: [observability]
+    image: grafana/tempo:3.1.1
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    volumes:
+      - ./config/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - damir_tempo:/var/tempo
+    networks: [observability]
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: 0.5
+  prometheus:
+    profiles: [observability]
+    image: prom/prometheus:v3.5.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=7d"]
+    volumes:
+      - ./config/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+      - damir_prometheus:/prometheus
+    networks: [observability]
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: 0.5
+  loki:
+    profiles: [observability]
+    image: grafana/loki:3.5.7
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    volumes:
+      - ./config/loki.yaml:/etc/loki/loki.yaml:ro
+      - damir_loki:/loki
+    networks: [observability]
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: 0.5
+  alloy:
+    profiles: [observability]
+    image: grafana/alloy:v1.22.0
+    command: ["run", "/etc/alloy/config.alloy", "--storage.path=/var/lib/alloy/data"]
+    volumes:
+      - ./config/alloy.alloy:/etc/alloy/config.alloy:ro
+      - damir_alloy:/var/lib/alloy/data
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [observability]
+    depends_on:
+      loki:
+        condition: service_started
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: 0.5
+  grafana:
+    profiles: [observability]
+    image: grafana/grafana:12.4.16
+    environment:
+      GF_SECURITY_ADMIN_USER: ${DAMIR_GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${DAMIR_GRAFANA_ADMIN_PASSWORD:-damir-local}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    ports:
+      - "127.0.0.1:${DAMIR_GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - damir_grafana:/var/lib/grafana
+      - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./config/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    networks: [observability]
+    depends_on:
+      prometheus:
+        condition: service_started
+      loki:
+        condition: service_started
+      tempo:
+        condition: service_started
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: 0.5
   cli:
     profiles: [backend]
     build:
@@ -339,6 +418,7 @@ networks:
   search_internal:
     internal: true
   search_egress: {}
+  observability: {}
 volumes:
   telegram_workspace:
     name: ${DAMIR_TELEGRAM_WORKSPACE_VOLUME:-damir-telegram-unconfigured-workspace}
@@ -349,6 +429,11 @@ volumes:
   damir_embeddings: {}
   damir_auth: {}
   damir_postgres: {}
+  damir_tempo: {}
+  damir_prometheus: {}
+  damir_loki: {}
+  damir_alloy: {}
+  damir_grafana: {}
   sandbox_ipc:
     name: ${DAMIR_SANDBOX_VOLUME:-personal-ai-agent_sandbox_ipc}
   github_mcp_ipc:

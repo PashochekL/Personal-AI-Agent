@@ -44,7 +44,7 @@ public sealed record BudgetSettings(decimal? MonthlyUsd, IReadOnlyDictionary<str
 
 public sealed record SpendingRow(string Model, long Calls, long InputTokens, long OutputTokens, decimal EstimatedUsd, decimal ReservedUsd, long UnknownCostCalls);
 public sealed record SpendingSnapshot(string PeriodUtc, decimal? BudgetUsd, decimal EstimatedUsd, decimal ReservedUsd, long UnknownCostCalls, SpendingRow[] Models);
-public sealed record BudgetReservation(Guid Id, ModelPrice? Price, decimal? Amount);
+public sealed record BudgetReservation(Guid Id, ModelPrice? Price, decimal? Amount, string Model = "", string Kind = "");
 
 /// <summary>Append-only call ledger. Crashes/timeouts retain reservations; no optimistic refund.</summary>
 public sealed class GatewayBudget(NpgsqlDataSource database, MemoryScope scope, BudgetSettings settings, TimeProvider clock)
@@ -88,7 +88,7 @@ public sealed class GatewayBudget(NpgsqlDataSource database, MemoryScope scope, 
         insert.Parameters.AddWithValue(embedding ? "embedding" : "response"); insert.Parameters.AddWithValue(Activity.Current?.TraceId.ToString() ?? "");
         insert.Parameters.Add(new() { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Numeric, Value = (object?)amount ?? DBNull.Value });
         await insert.ExecuteNonQueryAsync(ct); await transaction.CommitAsync(ct);
-        return new(id, price, amount);
+        return new(id, price, amount, model, embedding ? "embedding" : "response");
     }
     public async Task SettleAsync(BudgetReservation reservation, long? input, long? output, string status, CancellationToken ct)
     {
@@ -102,6 +102,7 @@ public sealed class GatewayBudget(NpgsqlDataSource database, MemoryScope scope, 
         command.Parameters.Add(new() { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Numeric, Value = (object?)cost ?? DBNull.Value });
         command.Parameters.AddWithValue(status); command.Parameters.AddWithValue(_scope);
         await command.ExecuteNonQueryAsync(ct);
+        AgentTelemetry.RecordCost(reservation.Model, reservation.Kind, status, cost, reservation.Amount);
         Activity.Current?.SetTag("damir.cost.estimated_usd", cost is null ? null : (double?)cost);
         Activity.Current?.SetTag("damir.cost.status", status);
         Activity.Current?.SetTag("gen_ai.usage.input_tokens", valid ? input : null);
