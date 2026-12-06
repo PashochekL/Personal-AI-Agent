@@ -54,8 +54,9 @@ try
     async Task ShowTaskAsync(string id, CancellationToken ct)
     {
         activeTask = id;
-        Console.WriteLine("Дамир отвечает. Ctrl+C — остановить.");
-        var task = await client.WaitAsync(id, ct);
+        AgentTask task;
+        await using (var spinner = new WaitingSpinner(Console.Out, !Console.IsOutputRedirected))
+            task = await client.WaitAsync(id, ct);
         activeTask = null;
         Console.WriteLine(task.Result?.Response ?? task.Result?.Error ?? (task.Status == TaskStatus.CANCELLED ? "Задача отменена." : task.Status.ToString()));
     }
