@@ -2,7 +2,8 @@
 
 Обычные CLI и Telegram используют backend с JSON-логами задач. При включении
 наблюдаемости backend отправляет OpenTelemetry-трассы и метрики по OTLP/HTTP
-protobuf. Возможны локальный Collector, свой OTLP-приёмник и Langfuse.
+protobuf. Локальный профиль также поднимает Grafana, Tempo, Prometheus, Loki
+и Grafana Alloy: Grafana становится единым UI для traces, metrics и logs.
 По умолчанию экспорт выключен.
 
 ## Что записывается
@@ -53,6 +54,7 @@ Windows, PowerShell из папки репозитория:
 ```powershell
 $env:DAMIR_OBSERVABILITY_ENABLED = '1'
 $env:DAMIR_OTEL_ENDPOINT = 'http://otel-collector:4318'
+$env:DAMIR_GRAFANA_ADMIN_PASSWORD = 'change-me-locally'
 New-Item -ItemType Directory -Force workspace/lab1-demo | Out-Null
 Set-Location workspace/lab1-demo
 ..\..\damir.cmd telegram
@@ -63,6 +65,7 @@ macOS, Terminal из папки репозитория:
 ```sh
 export DAMIR_OBSERVABILITY_ENABLED=1
 export DAMIR_OTEL_ENDPOINT=http://otel-collector:4318
+export DAMIR_GRAFANA_ADMIN_PASSWORD=change-me-locally
 mkdir -p workspace/lab1-demo
 cd workspace/lab1-demo
 ../../damir telegram
@@ -71,16 +74,20 @@ cd workspace/lab1-demo
 Вместо `telegram` можно использовать обычный запуск CLI или `backend`.
 Launcher автоматически поднимет Collector, если включён экспорт и в окружении
 задан именно `http://otel-collector:4318` (допустим завершающий `/`).
-После тестового сообщения метаданные трассы доступны через Docker Desktop
-в логах сервиса `otel-collector`. Метрики отправляются периодически, обычно
-раз в 60 секунд. Collector доступен только в Docker-сети, порты хоста не открыты.
-Он выводит данные в свои логи и не является постоянным хранилищем или веб-интерфейсом.
+После запуска открой `http://127.0.0.1:3000` и войди с локальными учётными данными
+Grafana из `.env` (`DAMIR_GRAFANA_ADMIN_USER` и `DAMIR_GRAFANA_ADMIN_PASSWORD`).
+Dashboard `Damir Overview` provisioned автоматически. В нём доступны базовые
+графики задач, длительности, токенов и последние логи контейнеров; из лога с
+`TraceId` можно перейти к trace в Tempo, а из trace — к связанным логам.
+Метрики отправляются в Collector и сохраняются в Prometheus. Collector и Alloy
+доступны только в Docker-сети, наружу публикуется только Grafana.
 
 Профиль `observability` не запускается при обычной работе без настройки экспорта.
-Collector остаётся общей инфраструктурой после остановки CLI/бота, как PostgreSQL
-и шлюз. Для выключения экспорта задай `DAMIR_OBSERVABILITY_ENABLED=0` и перезапусти
-backend. Свой Collector можно подключить через другой базовый OTLP URL;
-launcher такой сервис не запускает.
+Grafana и хранилища остаются общей инфраструктурой после остановки CLI/бота, как
+PostgreSQL и шлюз. Для выключения экспорта задай `DAMIR_OBSERVABILITY_ENABLED=0`
+и перезапусти backend. Свой Collector можно подключить через другой базовый OTLP
+URL; launcher автоматически поднимает локальный стек только для
+`http://otel-collector:4318`.
 
 ## Langfuse
 
@@ -126,10 +133,18 @@ parent-based sampling; решение уже известного родител
 задача продолжает выполняться; телеметрия может теряться. Она не является
 журналом аудита или основанием для повтора инструмента.
 
-Измеряются `damir.task.completed`, `damir.task.duration`, `damir.llm.tokens`,
-`damir.llm.duration`, `damir.tool.completed` и `damir.tool.duration`.
+Измеряются `damir.task.completed`, `damir.task.duration`, `damir.llm.calls`,
+`damir.llm.tokens`, `damir.llm.duration`, `damir.tool.completed` и
+`damir.tool.duration`. LLM calls and token metrics carry a bounded `model` label;
+LLM calls also carry `status` (`completed`, `failed`, `cancelled`).
 Денежные бюджеты, журнал стоимости Responses/compaction/embeddings и локальный
 дашборд `/dashboard` реализованы в общем backend: см. [BUDGETS.md](BUDGETS.md).
+Grafana дополнительно показывает оценочную стоимость, накопленные резервы,
+неизвестные по цене вызовы и разбивку по модели/типу операции. Накопленный резерв
+не следует путать с текущим остатком незавершённых резервов из `/dashboard`.
+Эти Prometheus-метрики начинают
+собираться после запуска обновлённого backend; исторические строки PostgreSQL
+по-прежнему доступны в `/dashboard`.
 Дополнительные spans `gateway.billing` и `gateway.embedding` содержат статус
 учёта и оценку `damir.cost.estimated_usd`, без текстов и тел ответов.
 Оценка стоимости в Langfuse зависит от его каталога моделей; это не фактический

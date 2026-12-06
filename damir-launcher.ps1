@@ -232,7 +232,7 @@ try {
             $backendId = $null
             try {
                 if ($env:DAMIR_OBSERVABILITY_ENABLED -eq '1' -and $env:DAMIR_OTEL_ENDPOINT -and $env:DAMIR_OTEL_ENDPOINT.TrimEnd('/') -eq 'http://otel-collector:4318') {
-                    & docker compose --profile observability up -d otel-collector
+                    & docker compose --profile observability up -d --wait grafana alloy otel-collector
                     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                 }
                 & docker compose build web-search
