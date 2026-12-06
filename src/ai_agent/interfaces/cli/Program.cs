@@ -56,7 +56,7 @@ try
         activeTask = id;
         AgentTask task;
         await using (var spinner = new WaitingSpinner(Console.Out, !Console.IsOutputRedirected))
-            task = await client.WaitAsync(id, ct);
+            task = await client.WaitAsync(id, ct, spinner.SkillLoaded);
         activeTask = null;
         Console.WriteLine(task.Result?.Response ?? task.Result?.Error ?? (task.Status == TaskStatus.CANCELLED ? "Задача отменена." : task.Status.ToString()));
     }

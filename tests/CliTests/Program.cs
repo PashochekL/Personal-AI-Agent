@@ -13,7 +13,7 @@ const string key = "synthetic-backend-key-for-tests";
 var saved = new AgentTask { TaskId = taskId, SessionId = id, UserMessage = "Привет\n/exit", Status = TaskStatus.COMPLETED,
     Result = new AgentResult { SessionId = id, Status = TaskStatus.COMPLETED, Response = "Привет из Worker" } };
 var bodies = new List<string>(); var keys = new List<string>();
-var submissionCalls = 0; var pollCalls = 0;
+var submissionCalls = 0; var pollCalls = 0; var skillPollCalls = 0;
 using var http = new HttpClient(new Handler(async (request, ct) =>
 {
     Check(request.Headers.Authorization?.ToString() == "Bearer " + key, "authenticated request");
@@ -25,6 +25,8 @@ using var http = new HttpClient(new Handler(async (request, ct) =>
         if (submissionCalls++ == 0) throw new HttpRequestException("secret-provider-response"); // Accepted, receipt lost.
         return Reply(ContractJson.Serialize(saved));
     }
+    if (path == "/tasks/" + taskId + "/skills")
+        return Reply(skillPollCalls++ == 0 ? "{\"skills\":[]}" : "{\"skills\":[\"test-skill\",\"test-skill\"]}");
     if (path == "/tasks/" + taskId)
     {
         pollCalls++;
@@ -46,6 +48,8 @@ Check(accepted.TaskId == taskId && bodies.Count == 2 && bodies[0] == bodies[1] &
 using (var body = JsonDocument.Parse(bodies[0]))
     Check(body.RootElement.GetProperty("user_message").GetString() == saved.UserMessage && body.RootElement.GetProperty("skill").GetString() == "test-skill", "Unicode multiline message and manual skill survive transport");
 Check((await client.WaitAsync(taskId, default)).Result?.Response == "Привет из Worker" && pollCalls == 2, "pending tasks polled through terminal result");
+var notifications = new List<string>();
+Check((await client.WaitAsync(taskId, default, notifications.Add)).Status == TaskStatus.COMPLETED && notifications.SequenceEqual(["test-skill", "test-skill"]), "notifications arriving with terminal status are delivered in order, including repeated loads");
 Check((await client.CancelAsync(taskId, default)).Status == TaskStatus.CANCELLED, "cancellation goes to server task");
 var catalog = await client.CatalogAsync(default);
 Check(catalog.DefaultModel == "synthetic-chat" && catalog.Skills[0].Name == "test-skill" && catalog.Github, "console catalog read from backend");
@@ -61,9 +65,14 @@ try { await client.WaitAsync(taskId, cancel.Token); throw new Exception("Expecte
 catch (OperationCanceledException) { Check(true, "polling responds to cancellation"); }
 using (var terminal = new StringWriter())
 {
-    await using (var spinner = new WaitingSpinner(terminal, true)) await Task.Delay(180);
+    await using (var spinner = new WaitingSpinner(terminal, true))
+    {
+        spinner.SkillLoaded("test-skill");
+        spinner.SkillLoaded("bad\u001b[31m");
+        await Task.Delay(180);
+    }
     var output = terminal.ToString();
-    Check(output.Contains("⠋ Дамир отвечает") && output.Contains("⠙ Дамир отвечает") && output.EndsWith("\r\u001b[2K"), "interactive spinner animates and clears after waiting");
+    Check(output.Contains("⠋ Дамир отвечает") && output.Contains("⠙ Дамир отвечает") && output.Contains("Навык загружен: test-skill") && !output.Contains("bad") && output.EndsWith("\r\u001b[2K"), "interactive spinner prints safe skill names, animates and clears after waiting");
 }
 using (var redirected = new StringWriter())
 {

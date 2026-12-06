@@ -39,6 +39,7 @@ public static class BackendApplication
         builder.Services.ConfigureHttpJsonOptions(json => json.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower);
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(options.Database));
         builder.Services.AddSingleton<PostgresTaskStore>();
+        builder.Services.AddSingleton<TaskSkillNotifications>();
         builder.Services.AddSingleton<PostgresContextStore>();
         builder.Services.AddSingleton<CalendarServices>();
         builder.Services.AddSingleton(provider => new GatewayBudget(provider.GetRequiredService<NpgsqlDataSource>(), options.Scope, BudgetSettings.FromEnvironment(), options.Clock));
@@ -190,6 +191,8 @@ public static class BackendApplication
         });
         app.MapGet("/tasks/{id}", async (string id, PostgresTaskStore store, CancellationToken token) =>
             await store.GetAsync(id, token) is { } task ? Model(task) : Results.NotFound());
+        app.MapGet("/tasks/{id}/skills", async (string id, PostgresTaskStore store, TaskSkillNotifications notifications, CancellationToken token) =>
+            await store.GetAsync(id, token) is not null ? Results.Json(new { skills = notifications.Get(id) }) : Results.NotFound());
         app.MapPost("/tasks/{id}/cancel", async (string id, PostgresTaskStore store, CancellationToken token) =>
             await store.CancelAsync(id, token) is { } task ? Model(task, 202) : Results.NotFound());
         app.MapTelegramCompanion();

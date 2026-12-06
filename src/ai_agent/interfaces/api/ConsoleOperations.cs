@@ -60,7 +60,7 @@ public sealed partial class CoreAgentFactory
     private async Task<AgentResult> ExecuteCoreAsync(AgentTask task, TaskSelection selection, CancellationToken ct)
     {
         selection.Validate();
-        var (agent, display) = await BuildAgentAsync(task.SessionId, selection, ct);
+        var (agent, display) = await BuildAgentAsync(task.SessionId, selection, ct, task.TaskId);
         if (selection.Operation == "chat")
             return selection.Skill is null ? await agent.RunAsync(task.SessionId, task.UserMessage, ct)
                 : await agent.RunWithSkillAsync(task.SessionId, task.UserMessage, selection.Skill, ct);
@@ -75,7 +75,7 @@ public sealed partial class CoreAgentFactory
         return new AgentResult { SessionId = task.SessionId, Status = TaskStatus.COMPLETED, Response = response };
     }
 
-    private async Task<(Agent Agent, int Display)> BuildAgentAsync(string? sessionId, TaskSelection selection, CancellationToken ct)
+    private async Task<(Agent Agent, int Display)> BuildAgentAsync(string? sessionId, TaskSelection selection, CancellationToken ct, string? taskId = null)
     {
         var client = new LiteLlmClient(_gatewayHttp, _gateway, _key, selection.Model ?? _defaultModel);
         var tools = new ToolRegistry();
@@ -94,6 +94,7 @@ public sealed partial class CoreAgentFactory
         var agent = new Agent(tracked, _history, tools, workspace: _workspace, systemPrompt: _personality + "\n" + ReminderTools.Instructions + "\n" + AiAgent.Integrations.GoogleCalendar.Instructions,
             systemContext: new CurrentTimeContext(_options.Clock, _timeZone).GetContext,
             contextWindow: new ContextWindow(budget, client.CountTokensAsync, new SummaryCache(_history)),
+            onSkillLoaded: taskId is null ? null : name => _skillNotifications.Add(taskId, name),
             memory: _memory, memoryScope: _memory is null ? null : _options.Scope);
         return (agent, display);
     }
