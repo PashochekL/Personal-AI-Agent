@@ -132,6 +132,7 @@ try
 finally { Directory.Delete(fileRoot); }
 await ShoppingChecks.Run(Check, args.Contains("--live-legacy-shopping"));
 await RussianShoppingChecks.Run(Check, args.Contains("--live-shopping"));
+await ApiShShoppingChecks.Run(Check, args.Contains("--live-apish-shopping"));
 await InTimeChecks.Run(Check, args.Contains("--live-tsu"));
 if (args.Contains("--live-web"))
 {

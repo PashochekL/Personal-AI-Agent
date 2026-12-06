@@ -69,7 +69,7 @@ public sealed class ShoppingSearch(IReadOnlyList<IProductSource> sources)
 {
     public IEnumerable<ITool> Tools()
     {
-        yield return new IntegrationTool("shopping.search", "Search public product cards on Ozon, Wildberries and Yandex Market via the existing web search service, then verify public card data. Use Russian queries, exact model/variant when known, currency RUB and optional maximum_price as a decimal string. Search links without verified prices are NOT a product comparison. Clearly report source failures, unknown values, variants, conditional bank-card/subscription prices and checked_at. Never equate different variants or convert currencies. No purchases or access-challenge bypass.",
+        yield return new IntegrationTool("shopping.search", "Search the public Ozon and Wildberries catalogs through the configured API.SH provider. Use Russian queries, exact model/variant when known, currency RUB and optional maximum_price as a decimal string. Clearly report source failures, unknown values, variants, conditional prices and checked_at. Never equate different variants or convert currencies. No purchases, login, cookies, HTML scraping or access-challenge bypass.",
             """{"type":"object","properties":{"query":{"type":"string","maxLength":200},"currency":{"type":"string","pattern":"^[A-Z]{3}$"},"maximum_price":{"type":"string"}},"required":["query","currency"],"additionalProperties":false}""",
             async (a, ct) =>
             {

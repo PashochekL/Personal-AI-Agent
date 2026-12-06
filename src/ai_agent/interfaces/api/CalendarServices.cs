@@ -7,7 +7,7 @@ public sealed class CalendarServices : IDisposable
 {
     private readonly HttpClient _googleHttp = IntegrationHttp.CreateClient();
     private readonly HttpClient _externalHttp = PublicHttp.CreateClient();
-    private readonly HttpClient _searchHttp = IntegrationHttp.CreateClient();
+    private readonly HttpClient _marketplaceHttp = IntegrationHttp.CreateClient();
     public GoogleCalendar Google { get; }
     public ExternalCalendar External { get; }
     public ShoppingSearch Shopping { get; }
@@ -30,13 +30,13 @@ public sealed class CalendarServices : IDisposable
             { throw new ArgumentException("Cannot load Google OAuth configuration for this owner/project."); }
         }
         Google = new GoogleCalendar(_googleHttp, auth, options.Scope, options.Clock);
+        var apiKey = Environment.GetEnvironmentVariable("APISH_API_KEY") ?? "";
         Shopping = new ShoppingSearch([
-            new RussianMarketplaceSource(_searchHttp, _externalHttp, new("http://web-search:8080"), "Ozon", "ozon.ru", options.Clock),
-            new RussianMarketplaceSource(_searchHttp, _externalHttp, new("http://web-search:8080"), "Wildberries", "wildberries.ru", options.Clock),
-            new RussianMarketplaceSource(_searchHttp, _externalHttp, new("http://web-search:8080"), "Яндекс Маркет", "market.yandex.ru", options.Clock)]);
+            new ApiShMarketplaceSource(_marketplaceHttp, "ozon", "Ozon", apiKey, options.Clock),
+            new ApiShMarketplaceSource(_marketplaceHttp, "wildberries", "Wildberries", apiKey, options.Clock)]);
         var url = Environment.GetEnvironmentVariable("DAMIR_EXTERNAL_CALENDAR_URL");
         External = new ExternalCalendar(_externalHttp, string.IsNullOrWhiteSpace(url) ? null : new Uri(url),
             TimeZoneInfo.FindSystemTimeZoneById(Environment.GetEnvironmentVariable("DAMIR_TIMEZONE") ?? "UTC"));
     }
-    public void Dispose() { _googleHttp.Dispose(); _externalHttp.Dispose(); _searchHttp.Dispose(); }
+    public void Dispose() { _googleHttp.Dispose(); _externalHttp.Dispose(); _marketplaceHttp.Dispose(); }
 }
