@@ -27,6 +27,8 @@ internal static class CliCompositionChecks
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(12));
         var result = await client.WaitAsync(first.TaskId, deadline.Token);
         Check(result.Status == TaskStatus.COMPLETED, "CLI task completes through API, Redis, Worker and Core");
+        var skillEvents = await http.GetFromJsonAsync<JsonElement>($"/tasks/{first.TaskId}/skills");
+        Check(skillEvents.GetProperty("skills").EnumerateArray().Select(x => x.GetString()).SequenceEqual(["merged-skill"]), "selected skill generates one task-scoped notification on actual load");
         Check((await client.LatestAsync(session, default))?.TaskId == first.TaskId, "latest durable receipt recovered after reconnect");
         try { await client.SubmitAsync(input with { Model = "synthetic-chat" }, default); throw new Exception("Expected conflict"); }
         catch (BackendException e) { Check(e.Status == HttpStatusCode.Conflict, "model change with same request key conflicts"); }
@@ -48,6 +50,9 @@ internal static class CliCompositionChecks
         Check(badSkill.StatusCode == HttpStatusCode.BadRequest, "missing skill rejected without queueing work");
         var transcript = await RunCliAsync(http.BaseAddress!, key, "/skill merged-skill\ncli-from-process\n/tokens\n/context\n/compress\n/session\n/exit\n");
         Check(transcript.ExitCode == 0 && transcript.Output.Contains("saved through Core") && transcript.Output.Contains("Готово.") && !transcript.Output.Contains(key), "real CLI process uses HTTP commands and exits without leaking credentials");
+        Check(transcript.Output.Contains("Навык загружен: merged-skill") && transcript.Output.IndexOf("Навык загружен: merged-skill", StringComparison.Ordinal) < transcript.Output.IndexOf("saved through Core", StringComparison.Ordinal), "CLI announces manually selected skill before answer");
+        var automatic = await RunCliAsync(http.BaseAddress!, key, "load-skill-automatically\n/exit\n");
+        Check(automatic.ExitCode == 0 && automatic.Output.Contains("Навык загружен: merged-skill") && automatic.Output.Contains("saved through Core"), "CLI announces skill automatically loaded by model");
         var help = await RunCliAsync(http.BaseAddress!, key, "/help\n/exit\n");
         var helpStart = help.Output.IndexOf("/tg — продолжить разговор", StringComparison.Ordinal);
         var helpEnd = help.Output.IndexOf("/exit — выйти из Дамира", helpStart < 0 ? 0 : helpStart, StringComparison.Ordinal);

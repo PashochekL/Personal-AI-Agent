@@ -63,6 +63,12 @@ static class CompositionChecks
             if (json.RootElement.GetProperty("model").GetString() == "synthetic-other") Interlocked.Exchange(ref selectedModelSeen, 1);
             if (json.RootElement.TryGetProperty("tools", out var tools) && tools.GetRawText().Contains(webWireName)) Interlocked.Exchange(ref webToolSeen, 1);
             if (input.Contains("merged-project-instructions") && input.Contains("merged-skill")) Interlocked.Exchange(ref projectContextSeen, 1);
+            if (input.Contains("load-skill-automatically") && !input.Contains("auto-skill-call"))
+            {
+                var name = "tool_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("skills.load"))).ToLowerInvariant()[..32];
+                return Results.Json(new { status = "completed", output = new[] { new { type = "function_call", call_id = "auto-skill-call", name,
+                    arguments = "{\"name\":\"merged-skill\"}" } } });
+            }
             if (input.Contains("save-backend-fact") && !input.Contains("function_call_output"))
             {
                 var name = "tool_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("memory.save"))).ToLowerInvariant()[..32];

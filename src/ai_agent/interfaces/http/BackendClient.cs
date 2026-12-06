@@ -9,6 +9,7 @@ namespace AiAgent.Http;
 
 public sealed record ConsoleCatalog(string DefaultModel, string[] Models, ConsoleSkill[] Skills, bool Github);
 public sealed record ConsoleSkill(string Name, string Description);
+public sealed record SkillNotifications(string[] Skills);
 public sealed record ConsoleUsage(long Total, int MissingUsageResponses);
 public sealed record BackendIdentity(string OwnerId, string ProjectId);
 public sealed record CompanionConnection(string SessionId, long? UserId, long UpdateOffset, string? PendingTask,
@@ -144,12 +145,31 @@ public sealed class BackendClient
         return json.Length == 0 ? null : ContractJson.Deserialize<AgentTask>(json);
     }
     public async Task<AgentTask> CancelAsync(string id, CancellationToken ct) => ContractJson.Deserialize<AgentTask>(await SendAsync(HttpMethod.Post, $"/tasks/{Id(id)}/cancel", null, null, ct));
-    public async Task<AgentTask> WaitAsync(string id, CancellationToken ct)
+    public async Task<AgentTask> WaitAsync(string id, CancellationToken ct, Action<string>? onSkillLoaded = null)
     {
+        var seen = 0;
+        async Task ReadSkillNotificationsAsync()
+        {
+            if (onSkillLoaded is null) return;
+            try
+            {
+                var notifications = Read<SkillNotifications>(await SendAsync(HttpMethod.Get, $"/tasks/{Id(id)}/skills", null, null, ct));
+                var skills = notifications.Skills ?? [];
+                for (; seen < skills.Length; seen++) onSkillLoaded(skills[seen]);
+            }
+            catch (Exception e) when (e is BackendException or JsonException or NotSupportedException)
+            { /* UI progress is optional; do not fail the task. */ }
+        }
         while (true)
         {
+            await ReadSkillNotificationsAsync();
             var task = await TaskAsync(id, ct);
-            if (task.Status is not (TaskStatus.PENDING or TaskStatus.RUNNING)) return task;
+            if (task.Status is not (TaskStatus.PENDING or TaskStatus.RUNNING))
+            {
+                // A skill can load between the progress request and terminal status.
+                await ReadSkillNotificationsAsync();
+                return task;
+            }
             await Task.Delay(250, ct);
         }
     }

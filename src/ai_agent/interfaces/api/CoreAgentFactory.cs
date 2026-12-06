@@ -32,13 +32,15 @@ public sealed partial class CoreAgentFactory : IBackendAgentFactory, IAsyncDispo
     private readonly PostgresTaskStore _tasks;
     private readonly PostgresReminderStore _reminders;
     private readonly CalendarServices _calendars;
+    private readonly TaskSkillNotifications _skillNotifications;
     private McpTools? _github;
 
-    public CoreAgentFactory(PostgresContextStore history, BackendOptions options, NpgsqlDataSource database, PostgresReminderStore reminders, CalendarServices calendars, GatewayBudget budget)
+    public CoreAgentFactory(PostgresContextStore history, BackendOptions options, NpgsqlDataSource database, PostgresReminderStore reminders, CalendarServices calendars, GatewayBudget budget, TaskSkillNotifications skillNotifications)
     {
         _history = history; _options = options;
         _reminders = reminders;
         _calendars = calendars;
+        _skillNotifications = skillNotifications;
         _workspace = new Workspace(Environment.GetEnvironmentVariable("AGENT_WORKSPACE") ?? "/workspace");
         var key = Environment.GetEnvironmentVariable("LITELLM_API_KEY") ?? throw new ArgumentException("LITELLM_API_KEY required");
         var gateway = new Uri(Environment.GetEnvironmentVariable("LITELLM_BASE_URL") ?? "http://gateway:4000");
