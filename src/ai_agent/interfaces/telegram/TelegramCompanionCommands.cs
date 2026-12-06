@@ -33,7 +33,7 @@ public sealed partial class TelegramCompanion
                     await telegram.SendMenuAsync(user, $"Расход этого диалога: {(usage.MissingUsageResponses > 0 ? "не менее " : "")}{usage.Total} токенов.", ct); break;
                 case "costs":
                     var spending = await backend.SpendingAsync(ct);
-                    await telegram.SendMenuAsync(user, $"бурмалда · расходы проекта за {spending.GetProperty("period_utc").GetString()} UTC\nОценка USD: {spending.GetProperty("estimated_usd")}\nРезерв USD: {spending.GetProperty("reserved_usd")}\nБюджет USD: {spending.GetProperty("budget_usd")}\nНеизвестных: {spending.GetProperty("unknown_cost_calls")}\nОценка по тарифам, не счёт провайдера.", ct); break;
+                    await telegram.SendMenuAsync(user, $"Дамир · расходы проекта за {spending.GetProperty("period_utc").GetString()} UTC\nОценка USD: {spending.GetProperty("estimated_usd")}\nРезерв USD: {spending.GetProperty("reserved_usd")}\nБюджет USD: {spending.GetProperty("budget_usd")}\nНеизвестных: {spending.GetProperty("unknown_cost_calls")}\nОценка по тарифам, не счёт провайдера.", ct); break;
                 case "status":
                     var task = state.PendingTask is { } id ? await backend.TaskAsync(id, ct) : await backend.LatestAsync(state.SessionId, ct);
                     if (task is not null && task.SessionId != state.SessionId) throw new BackendException("Ответ относится к другому диалогу.");

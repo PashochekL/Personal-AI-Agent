@@ -4,7 +4,7 @@
 > ночные проверки: [LAB1_OVERNIGHT_REPORT.md](LAB1_OVERNIGHT_REPORT.md).
 > Прежние результаты GOV.UK/Shopify не подтверждают текущие источники.
 
-Дата: **1 декабря 2026, Europe/Moscow**. Проект: Дамир / «бурмалда».
+Дата: **1 декабря 2026, Europe/Moscow**. Проект: Дамир.
 Рабочая ветка: **feature/reminders**.
 
 Реализованы доступные без личных внешних доступов части задания. Настоящие
@@ -31,7 +31,7 @@ HTTP/PostgreSQL/Redis/Docker; **E** — настоящий внешний пуб
 | LLM через единый шлюз | 4 | 3 | `gateway/`, `CoreAgentFactory.cs`, `config/litellm.yaml` | U/I/E: native Responses contract; настоящий LiteLLM с Ollama embeddings. H: нет входа в chat-провайдер |
 | MCP-серверы | 3 | 2 | `core/McpTools.cs`, `examples/ShellSandbox/McpStdioBroker.cs` | U/I: MCP transport/discovery/tools, 5 проверок; H: GitHub credential отсутствует |
 | Shell и инструменты ОС | 3 | 3 | `tools/shell/`, `sandbox/`, `examples/ShellSandbox/` | U/I: настоящий PowerShell в Docker, последовательные команды и timeout |
-| Пользовательский интерфейс | 3 | 2 | `interfaces/cli/`, `interfaces/telegram/` | U/I: оба production-контейнера, CLI/Telegram protocol tests, «бурмалда» видна в CLI и подключении Telegram; H: живой бот |
+| Пользовательский интерфейс | 3 | 2 | `interfaces/cli/`, `interfaces/telegram/` | U/I: оба production-контейнера, CLI/Telegram protocol tests; H: живой бот |
 | Context window / compaction | 3 | 3 | `core/ContextWindow.cs`, `Agent.cs` | U/I: 26 context checks, сохранение summary, лимиты и continuation; compaction использует тот же бюджет |
 | **Ядро** | **30** | **27** | | |
 | Gateway: токены, денежные бюджеты, маршрутизация, журнал | 5 | 4 | `interfaces/api/GatewayBudget.cs`, `gateway/`, `config/litellm.yaml` | U/I: 29 проверок, конкурентные лимиты, перезапуск, неизвестный usage/ошибки; H: тарифы владельца и живой chat |
