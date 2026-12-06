@@ -59,6 +59,23 @@ catch (ArgumentException) { Check(true, "IDs cannot alter route"); }
 using var cancel = new CancellationTokenSource(); cancel.Cancel();
 try { await client.WaitAsync(taskId, cancel.Token); throw new Exception("Expected cancellation"); }
 catch (OperationCanceledException) { Check(true, "polling responds to cancellation"); }
+using (var terminal = new StringWriter())
+{
+    await using (var spinner = new WaitingSpinner(terminal, true)) await Task.Delay(180);
+    var output = terminal.ToString();
+    Check(output.Contains("⠋ Дамир отвечает") && output.Contains("⠙ Дамир отвечает") && output.EndsWith("\r\u001b[2K"), "interactive spinner animates and clears after waiting");
+}
+using (var redirected = new StringWriter())
+{
+    await using (var spinner = new WaitingSpinner(redirected, false)) { }
+    Check(redirected.ToString().Contains("Дамир отвечает") && !redirected.ToString().Contains('\u001b'), "redirected output remains readable without terminal escapes");
+}
+using (var interrupted = new StringWriter())
+{
+    try { await using var spinner = new WaitingSpinner(interrupted, true); throw new OperationCanceledException(); }
+    catch (OperationCanceledException) { }
+    Check(interrupted.ToString().EndsWith("\r\u001b[2K"), "spinner clears when waiting is cancelled");
+}
 Console.WriteLine($"CLI checks passed: {count}");
 
 static HttpResponseMessage Reply(string json) => new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };

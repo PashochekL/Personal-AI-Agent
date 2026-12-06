@@ -6,5 +6,8 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
-  <ItemGroup><ProjectReference Include="../../src/ai_agent/interfaces/cli/Cli.csproj" /></ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/ai_agent/interfaces/cli/Cli.csproj" />
+    <Compile Include="../../src/ai_agent/interfaces/cli/WaitingSpinner.cs" Link="WaitingSpinner.cs" />
+  </ItemGroup>
 </Project>
